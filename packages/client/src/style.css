@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #15171c; color: #e6e6e6; }
+#app { padding: 12px; max-width: 1400px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 4px 0 12px; }
+h2 { font-size: 15px; margin: 10px 0 6px; color: #9ecbff; }
+button { background: #2b3140; color: #e6e6e6; border: 1px solid #44506a; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+button:hover:not(:disabled) { background: #36405a; }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: #2f6f3e; border-color: #3f9c55; }
+button.danger { background: #6f2f2f; border-color: #9c3f3f; }
+button.sel { outline: 2px solid #ffd54a; }
+select, input { background: #20242e; color: #e6e6e6; border: 1px solid #44506a; border-radius: 4px; padding: 3px 6px; font: inherit; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 8px; }
+.panel { background: #1d2028; border: 1px solid #2c3242; border-radius: 8px; padding: 10px; }
+.bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.stat b { color: #ffd54a; }
+.banner { background: #4a3b12; border: 1px solid #8a6d1f; padding: 6px 10px; border-radius: 6px; margin-bottom: 10px; }
+.err { color: #ff8a80; min-height: 1.4em; }
+.offers { display: flex; gap: 6px; flex-wrap: wrap; }
+.offer { min-width: 110px; text-align: left; position: relative; }
+.offer .prices { display: none; position: absolute; top: 100%; left: 0; z-index: 5; background: #111; border: 1px solid #555; padding: 6px; border-radius: 6px; white-space: nowrap; font-size: 12px; }
+.offer:hover .prices, .offer:focus .prices { display: block; }
+.pools { display: grid; grid-template-columns: repeat(6, auto); gap: 2px 12px; font-size: 12px; }
+.bench { display: grid; grid-template-columns: repeat(10, 48px); gap: 4px; }
+.slot { height: 48px; border: 1px dashed #44506a; border-radius: 6px; font-size: 10px; display: flex; align-items: center; justify-content: center; text-align: center; cursor: pointer; padding: 2px; }
+.slot.filled { border-style: solid; }
+.traits { font-size: 12px; min-width: 230px; }
+.traits .on { color: #9be59b; }
+.traits .off { color: #888; }
+table { border-collapse: collapse; font-size: 12px; }
+td, th { border-bottom: 1px solid #2c3242; padding: 2px 6px; text-align: left; }
+.log { max-height: 260px; overflow: auto; font: 12px/1.35 ui-monospace, monospace; background: #111318; padding: 6px; border-radius: 6px; }
+svg text { pointer-events: none; font-family: system-ui, sans-serif; }
+.muted { color: #8a93a6; }

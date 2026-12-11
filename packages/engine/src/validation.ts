@@ -1,0 +1,90 @@
+import type { GameConfig } from './config.ts';
+import { CLASSES, ELEMENTS, pairingKey, type AbilityDef, type EffectDef, type PairingKey, type Roster, type UnitDef } from './types.ts';
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+const TARGETINGS = new Set([
+  'currentTarget', 'nearestEnemy', 'farthestEnemy', 'lowestHealthEnemy', 'highestHealthEnemy', 'lowestHealthAlly', 'self', 'allEnemies', 'allAllies',
+]);
+const EFFECT_TYPES = new Set(['damage', 'heal', 'shield', 'status', 'taunt', 'knockback', 'dash', 'buff']);
+const DAMAGE_TYPES = new Set(['physical', 'magic', 'true']);
+
+/** Validate roster content. Returns an empty list when the data is loadable. */
+export function validateRoster(roster: Roster, cfg: GameConfig): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const add = (path: string, message: string): void => void issues.push({ path, message });
+  if (!roster || !Array.isArray(roster.units)) return [{ path: 'units', message: 'units must be an array' }];
+  const ids = new Set<string>();
+  const pairs = new Set<PairingKey>();
+  roster.units.forEach((u, i) => {
+    const p = `units[${i}]${u?.id ? `(${u.id})` : ''}`;
+    if (!u.id) add(p, 'missing id');
+    else if (ids.has(u.id)) add(p, `duplicate id ${u.id}`);
+    ids.add(u.id);
+    if (!u.label) add(p, 'missing label');
+    if (!ELEMENTS.includes(u.element)) add(p, `unknown element ${u.element}`);
+    if (!CLASSES.includes(u.cls)) add(p, `unknown class ${u.cls}`);
+    const key = pairingKey(u.element, u.cls);
+    if (pairs.has(key)) add(p, `duplicate pairing ${key} (each element/class pair is one unique unit)`);
+    pairs.add(key);
+    for (const f of ['health', 'attackSpeed'] as const) if (!(u[f] > 0)) add(p, `${f} must be > 0`);
+    for (const f of ['armor', 'magicResist', 'attackPower', 'startCooldownMs', 'cooldownMs'] as const)
+      if (!(Number.isFinite(u[f]) && u[f] >= 0)) add(p, `${f} must be a number >= 0`);
+    if (u.magicPower !== undefined && u.magicPower !== 0) add(p, 'units start at 0 base Magic Power (use modifiers for items)');
+    if (!(Number.isInteger(u.range) && u.range >= 1)) add(p, 'range must be an integer >= 1');
+    if (u.cls === 'Tank' && u.range !== 1) add(p, 'Tanks always have basic attack range 1');
+    if (u.basicAttack?.damageType && !DAMAGE_TYPES.has(u.basicAttack.damageType)) add(p, 'bad basicAttack.damageType');
+    if (!u.ability) add(p, 'missing ability');
+    else validateAbility(u.ability, `${p}.ability`, add);
+  });
+
+  const unitKeys = new Set(roster.units.map((u) => pairingKey(u.element, u.cls)));
+  const buildIds = new Set<string>();
+  (roster.builds ?? []).forEach((b, i) => {
+    const p = `builds[${i}]${b?.id ? `(${b.id})` : ''}`;
+    if (!b.id) add(p, 'missing id');
+    else if (buildIds.has(b.id)) add(p, `duplicate build id ${b.id}`);
+    buildIds.add(b.id);
+    for (const [j, s] of [...(b.priorities ?? []), ...(b.fallbacks ?? [])].entries()) {
+      if (!unitKeys.has(s.unit)) add(`${p}.step[${j}]`, `unit ${s.unit} is not in the roster`);
+      if (!(Number.isInteger(s.level) && s.level >= 1 && s.level <= cfg.unit.maxLevel)) add(`${p}.step[${j}]`, 'level must be 1..max unit level');
+    }
+    if (!Array.isArray(b.levelCurve) || b.levelCurve.length === 0) add(p, 'levelCurve must have at least one [round, level] entry');
+    for (const [k, pos] of Object.entries(b.formation ?? {})) {
+      if (!pos || pos.row < cfg.board.rows - cfg.board.deployRows || pos.row >= cfg.board.rows || pos.col < 0 || pos.col >= cfg.board.cols)
+        add(`${p}.formation.${k}`, 'formation tile must be in the home deployment half (rows 5..9)');
+    }
+  });
+  return issues;
+}
+
+function validateAbility(a: AbilityDef, p: string, add: (p: string, m: string) => void): void {
+  if (!a.id) add(p, 'missing id');
+  if (a.kind !== 'active' && a.kind !== 'passive') add(p, 'kind must be active or passive');
+  if (a.kind === 'active' && a.targeting && !TARGETINGS.has(a.targeting)) add(p, `unknown targeting ${a.targeting}`);
+  if (a.ccBehavior && !['cancel', 'pause', 'continue'].includes(a.ccBehavior)) add(p, 'bad ccBehavior');
+  const lists: [string, EffectDef[] | undefined][] = [
+    ['effects', a.effects],
+    ['electricEnhancedEffects', a.electricEnhancedEffects],
+    ['waterRepeatEffects', a.waterRepeatEffects],
+    ['onEveryNthAttack.effects', a.onEveryNthAttack?.effects],
+  ];
+  if (!Array.isArray(a.effects)) add(p, 'effects must be an array');
+  for (const [name, list] of lists) {
+    list?.forEach((fx, i) => {
+      const fp = `${p}.${name}[${i}]`;
+      if (!EFFECT_TYPES.has(fx.type)) add(fp, `unknown effect type ${(fx as { type: string }).type}`);
+      if (fx.type === 'damage' && !DAMAGE_TYPES.has(fx.damageType)) add(fp, 'bad damageType');
+      if ('durationMs' in fx && !(fx.durationMs >= 0)) add(fp, 'durationMs must be >= 0');
+    });
+  }
+  if (a.onEveryNthAttack && !(a.onEveryNthAttack.n >= 1)) add(p, 'onEveryNthAttack.n must be >= 1');
+}
+
+/** Map of loaded units by pairing key. */
+export function indexRoster(roster: Roster): Map<PairingKey, UnitDef> {
+  return new Map(roster.units.map((u) => [pairingKey(u.element, u.cls), u]));
+}
