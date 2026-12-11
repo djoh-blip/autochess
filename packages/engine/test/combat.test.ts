@@ -13,6 +13,7 @@ import {
   runPractice,
   simulateCombat,
   rotate,
+  hexDistance,
   type ChampionRolls,
   type CombatTeamInput,
   type Element,
@@ -82,19 +83,66 @@ describe('targeting and movement', () => {
     expect(damaged).toEqual(['Ice/Tank']);
   });
 
-  it('units hold their hex (no chasing) and wait when nothing is in range', () => {
+  it('units walk one hex per step toward the nearest enemy, then stop and attack', () => {
     const tank = attacker('Fire', 'Tank');
     const target = dummy('Ice', 'Caster');
     const res = fight([tank, target], [
       { name: 'A', units: [{ key: 'Fire/Tank', level: 1, hex: at(0, 9) }] },
       { name: 'B', units: [{ key: 'Ice/Caster', level: 1, hex: away(9, 0) }] },
     ], undefined, 1, true);
-    expect(res.reason).toBe('timeout');
-    const first = res.frames[0].entities.map((e) => e.hex);
-    const last = res.frames[res.frames.length - 1].entities.map((e) => e.hex);
-    expect(last).toEqual(first);
-    expect(res.entities.every((e) => e.hp === e.maxHp)).toBe(true);
-    expect(res.durationMs).toBe(30_000);
+    const path = res.frames.map((f) => f.entities[0].hex);
+    // Each frame moves at most one hex, and a step takes moveMsPerHex.
+    for (let i = 1; i < path.length; i++) expect(hexDistance(path[i - 1], path[i])).toBeLessThanOrEqual(1);
+    const startDist = hexDistance(at(0, 9), at(9, 0));
+    const arrive = res.frames.find((f) => hexDistance(f.entities[0].hex, f.entities[1].hex) === 1)!;
+    expect(arrive.t).toBe((startDist - 2) * cfg.combat.moveMsPerHex);
+    // Once adjacent it never moves again, and it deals damage.
+    const last = path[path.length - 1];
+    expect(res.frames.filter((f) => f.t >= arrive.t + cfg.combat.moveMsPerHex).every((f) => f.entities[0].hex.col === last.col && f.entities[0].hex.row === last.row)).toBe(true);
+    expect(res.entities[1].hp).toBeLessThan(res.entities[1].maxHp);
+    // The target (a placeholder) never moves.
+    expect(res.frames.every((f) => f.entities[1].hex.col === 9 && f.entities[1].hex.row === 0)).toBe(true);
+  });
+
+  it('a unit already in range does not move', () => {
+    const res = fight([attacker('Fire', 'Caster'), dummy('Ice', 'Caster')], [
+      { name: 'A', units: [{ key: 'Fire/Caster', level: 1, hex: at(4, 9) }] },
+      { name: 'B', units: [{ key: 'Ice/Caster', level: 1, hex: away(4, 0) }] },
+    ], undefined, 1, true);
+    expect(res.frames.every((f) => f.entities[0].hex.col === 4 && f.entities[0].hex.row === 9)).toBe(true);
+  });
+
+  it('walks around blocking allies and two units never share a hex', () => {
+    const defs = [attacker('Fire', 'Tank'), attacker('Fire', 'Bruiser', { range: 1 }), dummy('Ice', 'Tank'), dummy('Wind', 'Tank'), dummy('Dark', 'Tank'), dummy('Earth', 'Caster')];
+    const res = fight(defs, [
+      {
+        name: 'A',
+        units: [
+          { key: 'Fire/Tank', level: 1, hex: at(4, 9) },
+          { key: 'Fire/Bruiser', level: 1, hex: at(5, 9) },
+          // a wall of do-nothing allies right in front
+          { key: 'Ice/Tank', level: 1, hex: at(4, 8) },
+          { key: 'Wind/Tank', level: 1, hex: at(5, 8) },
+          { key: 'Dark/Tank', level: 1, hex: at(3, 8) },
+        ],
+      },
+      { name: 'B', units: [{ key: 'Earth/Caster', level: 1, hex: away(4, 3) }] },
+    ], undefined, 1, true);
+    for (const f of res.frames) {
+      const keys = f.entities.filter((e) => e.alive).map((e) => `${e.hex.col},${e.hex.row}`);
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+    expect(res.entities[5].hp).toBeLessThan(res.entities[5].maxHp);
+    expect(res.entities[0].damageDealt).toBeGreaterThan(0);
+    expect(res.entities[1].damageDealt).toBeGreaterThan(0);
+  });
+
+  it('back-row melee units reach the fight instead of timing out', () => {
+    const res = fight([attacker('Fire', 'Bruiser', { range: 1, attackPower: 200 }), dummy('Ice', 'Caster', { health: 2000 })], [
+      { name: 'A', units: [{ key: 'Fire/Bruiser', level: 1, hex: at(0, 9) }] },
+      { name: 'B', units: [{ key: 'Ice/Caster', level: 1, hex: away(9, 0) }] },
+    ]);
+    expect(res.winner).toBe(0);
   });
 });
 

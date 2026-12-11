@@ -1,7 +1,8 @@
 /**
  * Deterministic auto-combat. The match and the 1v1 practice tool both call `simulateCombat`.
  *
- * Time advances in fixed ticks (config.combat.tickMs). Within a tick:
+ * Units walk toward enemies one hex at a time (config.combat.moveMsPerHex) and stop to fight once an
+ * enemy is within basic attack range. Time advances in fixed ticks (config.combat.tickMs). Within a tick:
  *   1. team timers (Electric Thunder, Wind stacks)
  *   2. Ignite ticks, Nature regeneration, Earth statue taunts
  *   3. each living unit acts (cast resolution -> ability start -> basic attack);
@@ -73,6 +74,9 @@ export interface FrameEntity {
   stunned: boolean;
   chilled: boolean;
   casting: boolean;
+  /** While stepping: where the unit came from and how far along it is (0..1), for smooth animation. */
+  from?: Hex;
+  progress?: number;
 }
 
 export interface TeamMeters {
@@ -220,6 +224,8 @@ interface Ent {
   abilityHex: Hex | null;
   /** Shield whose break/expiry ends the ability's active window. */
   linkedShield: Shield | null;
+  /** Step in progress (the unit already occupies `to`). */
+  move: { from: Hex; to: Hex; start: number; end: number } | null;
   // trait state
   darkKilled: boolean;
   darkSurviveUsed: boolean;
@@ -515,6 +521,7 @@ class CombatSim {
       scheduled: [],
       abilityHex: null,
       linkedShield: null,
+      move: null,
       darkKilled: false,
       darkSurviveUsed: false,
       metalProgress: 0,
@@ -762,6 +769,12 @@ class CombatSim {
     }
     if (stunned) return;
 
+    // Mid-step: a unit finishes its step before doing anything else.
+    if (e.move) {
+      if (this.t < e.move.end) return;
+      e.move = null;
+    }
+
     // Start an ability.
     if (!e.cast && this.t >= e.channelUntil && ability.kind === 'active' && this.t >= e.cooldownReadyAt && !e.pendingCooldownAfterActive) {
       const target = this.pickAbilityTarget(e, ability);
@@ -777,14 +790,86 @@ class CombatSim {
 
     // Basic attack.
     if ((e.cast || this.t < e.channelUntil) && !ability.attacksDuringCast) return;
-    if (this.t >= e.nextAttackAt) {
-      const target = this.acquireBasicTarget(e);
-      if (target) {
-        e.targetId = target.id;
-        this.basicAttack(e, target);
+    const inRange = this.acquireBasicTarget(e);
+    if (inRange) {
+      if (this.t >= e.nextAttackAt) {
+        e.targetId = inRange.id;
+        this.basicAttack(e, inRange);
         e.nextAttackAt = this.t + 1000 / this.attackSpeed(e);
       }
+      return; // in range: stand and fight
     }
+    // Nothing in range: take one step toward an enemy.
+    if (this.t >= e.rootUntil) this.step(e);
+  }
+
+  // ---------------------------------------------------------------- movement
+
+  /** The enemy a unit walks toward: its taunter, else the nearest enemy (class priority, then current target, then id). */
+  private moveTarget(e: Ent): Ent | null {
+    if (this.t < e.tauntUntil && e.tauntBy >= 0 && this.ents[e.tauntBy].alive) return this.ents[e.tauntBy];
+    const pr = this.cfg.traits.classTargetPriority;
+    const prio = (o: Ent): number => (o.statue ? pr.Tank : pr[o.cls!]);
+    const enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
+    enemies.sort(
+      (a, b) =>
+        hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) ||
+        prio(a) - prio(b) ||
+        (a.id === e.targetId ? -1 : b.id === e.targetId ? 1 : 0) ||
+        a.id - b.id,
+    );
+    return enemies[0] ?? null;
+  }
+
+  /**
+   * Breadth-first search over empty tiles for the shortest walk to a tile from which `goal` says the unit can attack.
+   * Returns the first tile of that walk, or null if no such tile can be reached.
+   */
+  private firstStep(e: Ent, goal: (h: Hex) => boolean, toward: Hex): Hex | null {
+    const start = hexKey(e.hex);
+    const parent = new Map<string, string>([[start, '']]);
+    const hexOf = new Map<string, Hex>([[start, e.hex]]);
+    let frontier: Hex[] = [e.hex];
+    while (frontier.length) {
+      const next: Hex[] = [];
+      for (const cur of frontier) {
+        // Deterministic neighbour order: closer to the target first, then lower row, then lower column.
+        const ns = neighbors(cur, this.cfg.board.cols, this.cfg.board.rows).sort(
+          (a, b) => hexDistance(a, toward) - hexDistance(b, toward) || a.row - b.row || a.col - b.col,
+        );
+        for (const n of ns) {
+          const k = hexKey(n);
+          if (parent.has(k) || this.occ.has(k)) continue;
+          parent.set(k, hexKey(cur));
+          hexOf.set(k, n);
+          if (goal(n)) {
+            let k2 = k;
+            while (parent.get(k2) !== start) k2 = parent.get(k2)!;
+            return hexOf.get(k2)!;
+          }
+          next.push(n);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  }
+
+  private step(e: Ent): void {
+    const target = this.moveTarget(e);
+    if (!target) return;
+    const range = e.range;
+    let to = this.firstStep(e, (h) => hexDistance(h, target.hex) <= range, target.hex);
+    if (!to) {
+      // Preferred target is walled off: walk toward any enemy that can be reached.
+      const enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
+      to = this.firstStep(e, (h) => enemies.some((o) => hexDistance(h, o.hex) <= range), target.hex);
+    }
+    if (!to) return; // fully blocked: wait and try again next tick
+    const from = e.hex;
+    this.moveTo(e, to); // the destination is reserved immediately, so nobody else can step into it
+    const ms = e.def?.moveMsPerHex ?? this.cfg.combat.moveMsPerHex;
+    e.move = { from, to, start: this.t, end: this.t + ms };
   }
 
   private acquireBasicTarget(e: Ent): Ent | null {
@@ -1426,6 +1511,7 @@ class CombatSim {
   // ---------------------------------------------------------------- movement (abilities only)
 
   private moveTo(e: Ent, h: Hex): void {
+    e.move = null;
     this.occ.delete(hexKey(e.hex));
     e.hex = h;
     this.occ.set(hexKey(h), e.id);
@@ -1521,6 +1607,9 @@ class CombatSim {
         stunned: this.t < e.stunUntil,
         chilled: this.t < e.chillUntil,
         casting: !!e.cast,
+        ...(e.move && e.alive && this.t < e.move.end
+          ? { from: { ...e.move.from }, progress: (this.t - e.move.start) / (e.move.end - e.move.start) }
+          : {}),
       })),
       meters: [this.meters(this.teams[0]), this.meters(this.teams[1])],
     };

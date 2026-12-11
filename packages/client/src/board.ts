@@ -67,6 +67,14 @@ export function boardSvg(tokens: BoardToken[], opts: BoardOpts = {}): string {
 
 // ------------------------------------------------------------------ replays
 
+/** Where a unit is drawn in a frame: part-way along its current step (the engine already reserved the destination). */
+function visualPos(e: Frame['entities'][number], flip: boolean): { x: number; y: number } {
+  const to = hexCenter(flip ? rotate(e.hex) : e.hex);
+  if (!e.from || e.progress === undefined) return to;
+  const from = hexCenter(flip ? rotate(e.from) : e.from);
+  return { x: from.x + (to.x - from.x) * e.progress, y: from.y + (to.y - from.y) * e.progress };
+}
+
 /** Tokens for a combat replay at time `t` (ms), interpolating positions between recorded frames. */
 export function replayTokens(res: CombatResult, t: number, flip: boolean): { tokens: BoardToken[]; frame: Frame } {
   const frames = res.frames;
@@ -83,9 +91,8 @@ export function replayTokens(res: CombatResult, t: number, flip: boolean): { tok
     const sum = byId.get(e.id);
     const eb = bById.get(e.id) ?? e;
     const ha = flip ? rotate(e.hex) : e.hex;
-    const hb = flip ? rotate(eb.hex) : eb.hex;
-    const pa = hexCenter(ha);
-    const pb = hexCenter(hb);
+    const pa = visualPos(e, flip);
+    const pb = visualPos(eb, flip);
     const px = { x: pa.x + (pb.x - pa.x) * k, y: pa.y + (pb.y - pa.y) * k };
     const team = (flip ? 1 - e.team : e.team) as 0 | 1;
     const status = `${e.stunned ? '✶' : ''}${e.chilled ? '❄' : ''}${e.casting ? '✦' : ''}`;

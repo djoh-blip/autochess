@@ -190,6 +190,8 @@ export interface UnitDef {
   attackSpeed: number;
   /** Basic attack range in hexes. Tanks are forced to 1 by validation. */
   range: number;
+  /** Optional: time to walk one hex, ms (default config.combat.moveMsPerHex). */
+  moveMsPerHex?: number;
   startCooldownMs: number;
   cooldownMs: number;
   ability: AbilityDef;

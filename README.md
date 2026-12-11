@@ -4,7 +4,7 @@ An original auto-battler played in the browser. This repo holds:
 
 - `packages/engine` – the game rules in pure TypeScript (no browser or Node APIs), so the same code can run in the browser today and on a multiplayer server later. Shop, shared element pools, bench/board, economy, traits, Champion, combat, rounds, bots and the 1v1 practice tool all live here.
 - `packages/client` – the browser client (Vite + plain TypeScript/SVG): hex board, drag-and-drop bench, shop, HUD, trait meters and animated combat replays. Units are drawn as placeholder tokens (element colour + class symbol) until real art exists.
-- `content/roster.json` – the real unit roster and bot builds. **Empty for now.** While it is empty the game uses placeholder units that can be bought, upgraded, fielded and count for traits, but do nothing in combat (fights time out).
+- `content/roster.json` – the real unit roster and bot builds. It has the five Fire units so far; every other element/class pairing is a placeholder that can be bought, upgraded, fielded and counts for traits, but does nothing in combat.
 
 ## Run it
 
