@@ -62,6 +62,29 @@ export interface CombatOptions {
 
 export type CombatEvent = { t: number; type: string; team?: 0 | 1; text: string };
 
+/**
+ * Visual effect events, recorded only with `recordFrames` (for replays). They describe what happened so the
+ * client can animate it; they never feed back into the simulation. Ids are entity ids.
+ */
+export type FxEvent =
+  | { t: number; kind: 'attack'; src: number; tgt: number; ranged: boolean; dmg: DamageType; splash: number[] }
+  | { t: number; kind: 'proc'; src: number; tgt: number; label: string }
+  | { t: number; kind: 'castStart'; src: number; tgt: number; ms: number }
+  | { t: number; kind: 'cast'; src: number; tgt: number; label: string; twice: boolean }
+  | { t: number; kind: 'hit'; src: number; tgt: number; amount: number; absorbed: number; dmg: DamageType; tag: 'basic' | 'ability' | 'ignite' | 'other' }
+  | { t: number; kind: 'heal'; tgt: number; amount: number }
+  | { t: number; kind: 'shield'; tgt: number; amount: number; ms: number }
+  | { t: number; kind: 'status'; tgt: number; status: 'stun' | 'root' | 'taunt' | 'chill' | 'healCut'; ms: number }
+  | { t: number; kind: 'ignite'; tgt: number; stacks: number }
+  | { t: number; kind: 'dash'; src: number; from: Hex; to: Hex }
+  | { t: number; kind: 'knockback'; tgt: number; from: Hex; to: Hex }
+  | { t: number; kind: 'zone'; src: number; center: Hex; radius: number; ms: number }
+  | { t: number; kind: 'zonePulse'; src: number; center: Hex; radius: number }
+  | { t: number; kind: 'wave'; src: number; radius: number }
+  | { t: number; kind: 'buff'; tgt: number; ms: number; ignite: boolean }
+  | { t: number; kind: 'thunder'; team: 0 | 1; targets: number[] }
+  | { t: number; kind: 'death'; tgt: number; execute: boolean; at: Hex };
+
 export interface FrameEntity {
   id: number;
   team: 0 | 1;
@@ -74,6 +97,11 @@ export interface FrameEntity {
   stunned: boolean;
   chilled: boolean;
   casting: boolean;
+  /** Ignite stacks on this unit (0 = not burning). */
+  ignite?: number;
+  rooted?: boolean;
+  /** An ability buff is active (e.g. Infused). */
+  buffed?: boolean;
   /** While stepping: where the unit came from and how far along it is (0..1), for smooth animation. */
   from?: Hex;
   progress?: number;
@@ -127,7 +155,11 @@ export interface CombatResult {
   entities: EntitySummary[];
   log: CombatEvent[];
   frames: Frame[];
+  /** Visual effect events (empty unless frames were recorded). */
+  fx: FxEvent[];
 }
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 // ------------------------------------------------------------------ runtime types
 
@@ -284,6 +316,7 @@ class CombatSim {
   private t = 0;
   private log: CombatEvent[] = [];
   private frames: Frame[] = [];
+  private fxLog: FxEvent[] = [];
   private pairSeq = 1;
   private zones: Zone[] = [];
   private recordFrames: boolean;
@@ -627,6 +660,7 @@ class CombatSim {
       })),
       log: this.log,
       frames: this.frames,
+      fx: this.fxLog,
     };
   }
 
@@ -638,6 +672,7 @@ class CombatSim {
         team.thunderStruck = true;
         const tier = team.tiers.Electric;
         const enemies = this.ents.filter((e) => e.team !== team.idx && e.alive);
+        this.fx({ kind: 'thunder', team: team.idx, targets: enemies.map((x) => x.id) });
         this.emit('thunder', team.idx, `Thunder strikes ${enemies.length} enemies (Electric ${tier + 1})`);
         for (const en of enemies) {
           const src = this.firstLiving(team.idx);
@@ -722,6 +757,7 @@ class CombatSim {
   private zoneHit(z: Zone): void {
     z.remaining -= 1;
     const src = this.ents[z.srcId];
+    this.fx({ kind: 'zonePulse', src: z.srcId, center: z.center, radius: z.radius });
     const inside = this.ents.filter((o) => o.alive && o.team !== z.team && hexDistance(z.center, o.hex) <= z.radius);
     for (const o of inside) if (o.alive) this.applyEffects(src, TRIGGER_AB, z.effects, o.id, 1, undefined, true);
   }
@@ -783,6 +819,7 @@ class CombatSim {
         if (castTime <= 0) this.resolveAbility(e, ability, target);
         else {
           e.cast = { endsAt: this.t + castTime, remaining: castTime, targetId: target, pausedAt: null };
+          this.fx({ kind: 'castStart', src: e.id, tgt: target, ms: castTime });
           e.cooldownReadyAt = Infinity;
         }
       }
@@ -912,6 +949,7 @@ class CombatSim {
     const splash = ba?.splashAdjacentPct
       ? this.ents.filter((o) => o.alive && o.team !== e.team && o !== target && hexDistance(o.hex, target.hex) === 1)
       : [];
+    this.fx({ kind: 'attack', src: e.id, tgt: target.id, ranged: e.range > 1, dmg: dtype, splash: splash.map((o) => o.id) });
     this.dealDamage(e, target, ap, dtype, { direct: true, basic: true });
     for (const o of splash) this.dealDamage(e, o, ap * ba!.splashAdjacentPct!, dtype, { direct: true, basic: true });
     const hit = [target, ...splash];
@@ -920,6 +958,7 @@ class CombatSim {
     const buffIgnite = e.buffs.some((b) => b.igniteOnAttack && b.until > this.t);
     if (((n > 0 && e.attackCount % n === 0) || buffIgnite) && target.alive) this.addIgnite(e, target);
     // On-hit effects for every enemy hit (target and splash).
+    if (ba?.onHitEffects?.length) this.fx({ kind: 'proc', src: e.id, tgt: target.id, label: e.def!.ability.label ?? '' });
     if (ba?.onHitEffects?.length) for (const o of hit) if (o.alive) this.applyEffects(e, TRIGGER_AB, ba.onHitEffects, o.id, 1, undefined);
     // Slayer: bonus true damage % of target Max Health, once per enemy per attack.
     if (e.cls === 'Slayer' && team.tiers.Slayer >= 0 && target.alive) {
@@ -931,6 +970,7 @@ class CombatSim {
     // Passive every-Nth-attack effects.
     const ab = e.def!.ability;
     if (ab.kind === 'passive' && ab.onEveryNthAttack && e.attackCount % ab.onEveryNthAttack.n === 0) {
+      this.fx({ kind: 'cast', src: e.id, tgt: target.id, label: ab.label ?? ab.id, twice: false });
       this.applyEffects(e, ab, ab.onEveryNthAttack.effects, target.id, 1, undefined);
       e.castCount += 1;
     }
@@ -996,6 +1036,7 @@ class CombatSim {
     if (e.element === 'Electric' && team.thunderStruck && ab.electricEnhancedEffects) effects = ab.electricEnhancedEffects;
     e.castCount += 1;
     const waterTier = e.element === 'Water' ? team.tiers.Water : -1;
+    this.fx({ kind: 'cast', src: e.id, tgt: targetId, label: ab.label ?? ab.id, twice: waterTier >= 0 });
     if (waterTier >= 0) {
       const eff = tc.Water.effectiveness[waterTier];
       const pairId = this.pairSeq++;
@@ -1068,6 +1109,7 @@ class CombatSim {
           for (const o of enemyTargets(fx.area)) {
             o.healReductionUntil = this.t + fx.durationMs * eff;
             o.healReductionPct = fx.pct;
+            this.fx({ kind: 'status', tgt: o.id, status: 'healCut', ms: fx.durationMs * eff });
           }
           break;
         case 'repeat': {
@@ -1082,6 +1124,7 @@ class CombatSim {
         case 'zone': {
           const center = e.abilityHex ?? primary?.hex ?? e.hex;
           const z: Zone = { team: e.team, srcId: e.id, center: { ...center }, radius: fx.radius, remaining: fx.hits, intervalMs: fx.intervalMs, nextAt: this.t + fx.intervalMs, effects: fx.effects };
+          this.fx({ kind: 'zone', src: e.id, center: z.center, radius: z.radius, ms: fx.hits * fx.intervalMs });
           this.zoneHit(z);
           if (z.remaining > 0) this.zones.push(z);
           this.emit('zone', e.team, `${e.uid} places a zone at ${center.col},${center.row}`);
@@ -1090,7 +1133,10 @@ class CombatSim {
         case 'status':
           for (const o of enemyTargets(fx.area)) {
             if (fx.status === 'stun') this.applyStun(o, fx.durationMs * eff);
-            else o.rootUntil = Math.max(o.rootUntil, this.t + fx.durationMs * eff);
+            else {
+              o.rootUntil = Math.max(o.rootUntil, this.t + fx.durationMs * eff);
+              this.fx({ kind: 'status', tgt: o.id, status: 'root', ms: fx.durationMs * eff });
+            }
             if (isIce) this.applyChill(e, o, eff);
           }
           break;
@@ -1114,6 +1160,7 @@ class CombatSim {
           for (const o of targets) {
             const existing = pairId !== undefined ? o.buffs.find((b) => b.pairId === pairId) : undefined;
             const until = this.t + fx.durationMs * eff;
+            this.fx({ kind: 'buff', tgt: o.id, ms: fx.durationMs * eff, ignite: !!fx.igniteOnAttack });
             if (existing) existing.until = Math.max(existing.until, until);
             else o.buffs.push({ mods: fx.modifiers, until, pairId, igniteOnAttack: fx.igniteOnAttack });
           }
@@ -1308,10 +1355,16 @@ class CombatSim {
     }
     const applied = absorbed + hpLost;
     if (src) src.damageDealt += applied;
+    if (applied > 0)
+      this.fx({ kind: 'hit', src: src?.id ?? -1, tgt: tgt.id, amount: applied, absorbed, dmg: type, tag: o.ignite ? 'ignite' : o.basic ? 'basic' : o.ability ? 'ability' : 'other' });
     // Reactive shields (e.g. Fire Tank waves): taking damage while shielded, including the breaking hit.
     for (const sh of reactive) {
       if (this.t >= (sh.nextReactAt ?? -Infinity) && (tgt.alive || died)) {
         sh.nextReactAt = this.t + sh.onDamaged!.internalCooldownMs;
+        if (!died) {
+          const area = sh.onDamaged!.effects.find((x) => 'area' in x && x.area) as { area?: { radius: number } } | undefined;
+          this.fx({ kind: 'wave', src: tgt.id, radius: area?.area?.radius ?? 1 });
+        }
         if (!died) this.applyEffects(tgt, { ...TRIGGER_AB, targeting: 'self' }, sh.onDamaged!.effects, tgt.id, 1, undefined);
       }
     }
@@ -1345,6 +1398,7 @@ class CombatSim {
     tgt.alive = false;
     tgt.cast = null;
     this.occ.delete(hexKey(tgt.hex));
+    this.fx({ kind: 'death', tgt: tgt.id, execute: execution, at: { ...tgt.hex } });
     this.emit('death', tgt.team, `${tgt.uid} ${execution ? 'executed' : 'dies'}${src ? ` (by ${src.uid})` : ''}`);
     const srcTeam = src ? this.teams[src.team] : null;
     // Dark: first kill adds a point; kills refund cooldown.
@@ -1403,6 +1457,7 @@ class CombatSim {
     if (eff <= 0) return 0;
     tgt.hp += eff;
     src.healingDone += eff;
+    if (!o.regen) this.fx({ kind: 'heal', tgt: tgt.id, amount: eff });
     this.lightTrigger(tgt);
     return eff;
   }
@@ -1427,6 +1482,7 @@ class CombatSim {
       sh = { amount: amt, expiresAt, pairId };
       tgt.shields.push(sh);
     }
+    this.fx({ kind: 'shield', tgt: tgt.id, amount: amt, ms: durationMs });
     this.lightTrigger(tgt);
     return sh;
   }
@@ -1468,12 +1524,14 @@ class CombatSim {
   private applyStun(e: Ent, ms: number): void {
     if (!e.alive || e.statue) return;
     e.stunUntil = Math.max(e.stunUntil, this.t + ms);
+    this.fx({ kind: 'status', tgt: e.id, status: 'stun', ms });
   }
 
   private applyTaunt(e: Ent, by: Ent, ms: number): void {
     if (!e.alive || e.statue) return;
     e.tauntBy = by.id;
     e.tauntUntil = Math.max(this.t < e.tauntUntil && e.tauntBy === by.id ? e.tauntUntil : 0, this.t + ms);
+    this.fx({ kind: 'status', tgt: e.id, status: 'taunt', ms });
   }
 
   private applyChill(src: Ent, e: Ent, eff: number): void {
@@ -1482,6 +1540,7 @@ class CombatSim {
     const team = this.teams[src.team];
     const ms = tc.Ice.chillMs[Math.max(0, team.iceTier)] * eff;
     e.chillUntil = Math.max(e.chillUntil, this.t + ms);
+    this.fx({ kind: 'status', tgt: e.id, status: 'chill', ms });
     this.updateIceTier(team);
   }
 
@@ -1506,6 +1565,7 @@ class CombatSim {
     if (!tgt.ignite) tgt.ignite = { sources: [], expiresAt: 0, nextTickAt: this.t + tc.Fire.tickMs };
     if (tgt.ignite.sources.length < cap) tgt.ignite.sources.push(src.id);
     tgt.ignite.expiresAt = this.t + tc.Fire.durationMs;
+    this.fx({ kind: 'ignite', tgt: tgt.id, stacks: tgt.ignite.sources.length });
   }
 
   // ---------------------------------------------------------------- movement (abilities only)
@@ -1519,6 +1579,12 @@ class CombatSim {
 
   private knockback(src: Ent, tgt: Ent, distance: number): void {
     if (tgt.statue) return;
+    const from = { ...tgt.hex };
+    this.knockbackSteps(src, tgt, distance);
+    if (hexKey(from) !== hexKey(tgt.hex)) this.fx({ kind: 'knockback', tgt: tgt.id, from, to: { ...tgt.hex } });
+  }
+
+  private knockbackSteps(src: Ent, tgt: Ent, distance: number): void {
     for (let i = 0; i < distance; i++) {
       const cur = hexDistance(src.hex, tgt.hex);
       const opts = neighbors(tgt.hex)
@@ -1530,6 +1596,12 @@ class CombatSim {
   }
 
   private dash(e: Ent, tgt: Ent, to: 'adjacentToTarget' | 'awayFromTarget' | 'nearestToTarget'): void {
+    const from = { ...e.hex };
+    this.dashMove(e, tgt, to);
+    if (hexKey(from) !== hexKey(e.hex)) this.fx({ kind: 'dash', src: e.id, from, to: { ...e.hex } });
+  }
+
+  private dashMove(e: Ent, tgt: Ent, to: 'adjacentToTarget' | 'awayFromTarget' | 'nearestToTarget'): void {
     if (to === 'nearestToTarget') {
       let best: Hex | null = null;
       let bd = Infinity;
@@ -1575,6 +1647,11 @@ class CombatSim {
     return this.ents.find((e) => e.team === team && e.alive && !e.statue) ?? null;
   }
 
+  /** Record a visual effect event (replays only; never read by the simulation). */
+  private fx(ev: DistributiveOmit<FxEvent, 't'>): void {
+    if (this.recordFrames) this.fxLog.push({ ...ev, t: this.t } as FxEvent);
+  }
+
   private emit(type: string, team: 0 | 1 | undefined, text: string): void {
     this.log.push({ t: this.t, type, team, text });
   }
@@ -1607,6 +1684,9 @@ class CombatSim {
         stunned: this.t < e.stunUntil,
         chilled: this.t < e.chillUntil,
         casting: !!e.cast,
+        ignite: e.ignite && this.t < e.ignite.expiresAt ? e.ignite.sources.length : 0,
+        rooted: this.t < e.rootUntil,
+        buffed: e.buffs.some((b) => b.until > this.t),
         ...(e.move && e.alive && this.t < e.move.end
           ? { from: { ...e.move.from }, progress: (this.t - e.move.start) / (e.move.end - e.move.start) }
           : {}),

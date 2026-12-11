@@ -17,6 +17,8 @@ export interface BoardToken extends Omit<TokenOpts, 'x' | 'y' | 'r'> {
   hex: Hex;
   /** Optional pixel override (used for smooth movement during replays). */
   px?: { x: number; y: number };
+  /** Combat entity id (replays only). */
+  id?: number;
 }
 
 export interface BoardOpts {
@@ -28,6 +30,9 @@ export interface BoardOpts {
   dimAway?: boolean;
   /** Extra class on the svg root. */
   cls?: string;
+  /** Extra SVG drawn under the tokens (ground effects) and over them (projectiles, numbers). */
+  underlay?: string;
+  overlay?: string;
 }
 
 function hexPoints(cx: number, cy: number, size: number): string {
@@ -56,12 +61,14 @@ export function boardSvg(tokens: BoardToken[], opts: BoardOpts = {}): string {
   s += `<line x1="16" x2="${w - 16}" y1="${yMid}" y2="${yMid}" class="midline"/>`;
   if (opts.topLabel) s += `<text class="half-label away" x="${w / 2}" y="${PAD + 2}" text-anchor="middle">${opts.topLabel}</text>`;
   if (opts.bottomLabel) s += `<text class="half-label home" x="${w / 2}" y="${h - 6}" text-anchor="middle">${opts.bottomLabel}</text>`;
+  if (opts.underlay) s += `<g class="fx-under">${opts.underlay}</g>`;
   // Draw back rows first so tokens overlap naturally.
   const sorted = [...tokens].sort((a, b) => (a.px?.y ?? hexCenter(a.hex).y) - (b.px?.y ?? hexCenter(b.hex).y));
   for (const t of sorted) {
     const p = t.px ?? hexCenter(t.hex);
     s += tokenSvg({ ...t, x: p.x, y: p.y, r: HEX * 0.7 });
   }
+  if (opts.overlay) s += `<g class="fx-over">${opts.overlay}</g>`;
   return s + '</svg>';
 }
 
@@ -76,7 +83,16 @@ function visualPos(e: Frame['entities'][number], flip: boolean): { x: number; y:
 }
 
 /** Tokens for a combat replay at time `t` (ms), interpolating positions between recorded frames. */
-export function replayTokens(res: CombatResult, t: number, flip: boolean): { tokens: BoardToken[]; frame: Frame } {
+export interface ReplayState {
+  tokens: BoardToken[];
+  frame: Frame;
+  /** Interpolated pixel position of every living entity, by id. */
+  pos: Map<number, { x: number; y: number }>;
+  /** Frame data of every living entity, by id (status flags, shield...). */
+  ents: Map<number, Frame['entities'][number]>;
+}
+
+export function replayTokens(res: CombatResult, t: number, flip: boolean): ReplayState {
   const frames = res.frames;
   let i = 0;
   while (i < frames.length - 1 && frames[i + 1].t <= t) i++;
@@ -86,6 +102,8 @@ export function replayTokens(res: CombatResult, t: number, flip: boolean): { tok
   const byId = new Map(res.entities.map((e) => [e.id, e]));
   const bById = new Map(b.entities.map((e) => [e.id, e]));
   const tokens: BoardToken[] = [];
+  const pos = new Map<number, { x: number; y: number }>();
+  const ents = new Map<number, Frame['entities'][number]>();
   for (const e of a.entities) {
     if (!e.alive) continue;
     const sum = byId.get(e.id);
@@ -95,13 +113,15 @@ export function replayTokens(res: CombatResult, t: number, flip: boolean): { tok
     const pb = visualPos(eb, flip);
     const px = { x: pa.x + (pb.x - pa.x) * k, y: pa.y + (pb.y - pa.y) * k };
     const team = (flip ? 1 - e.team : e.team) as 0 | 1;
-    const status = `${e.stunned ? '✶' : ''}${e.chilled ? '❄' : ''}${e.casting ? '✦' : ''}`;
+    pos.set(e.id, px);
+    ents.set(e.id, e);
     if (e.statue || !sum || sum.key === 'Statue') {
-      tokens.push({ hex: ha, px, team, statue: true, hp: e.hp / e.maxHp, title: 'Earth Statue' });
+      tokens.push({ id: e.id, hex: ha, px, team, statue: true, hp: e.hp / e.maxHp, title: 'Earth Statue' });
       continue;
     }
     const { element, cls } = parsePairingKey(sum.key);
     tokens.push({
+      id: e.id,
       hex: ha,
       px,
       team,
@@ -111,11 +131,10 @@ export function replayTokens(res: CombatResult, t: number, flip: boolean): { tok
       champion: sum.champion,
       hp: e.hp / e.maxHp,
       shield: e.shield / e.maxHp,
-      status,
       title: `${sum.label} · Lv ${sum.level}`,
     });
   }
-  return { tokens, frame: a };
+  return { tokens, frame: a, pos, ents };
 }
 
 /** Tokens for a locked team setup (before the fight starts). */
