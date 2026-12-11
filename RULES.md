@@ -9,6 +9,18 @@ These are implementation choices where the draft was silent or ambiguous. All ar
 - **Neutral lineups** are rolled once per round for the whole lobby, placed on the front row centre. If the roster lacks a needed pairing, that slot is skipped.
 - **Shortlist**: 25% of eligible opponents rounded up, minimum two, always containing the real opponent (for a copied board, the owner of the copied board, flagged as a copy).
 
+## Movement (replaces "units hold their hex")
+- Units walk one hex at a time. Melee units (range 1) take `combat.meleeMoveMsPerHex` per hex (500 ms); ranged units take `combat.moveMsPerHex` (600 ms). Both are in config, and a unit can override its own speed with `moveMsPerHex`.
+- Each moment a unit is free (not stunned, casting, mid-strike or mid-step), it does the first of these that applies:
+  1. Cast its ability if it is ready and has a valid target.
+  2. If any enemy is within basic attack range, stand still and attack (waiting for the attack timer if needed).
+  3. Otherwise take one step toward an enemy.
+- **Who it walks toward**: the unit that taunted it, otherwise the nearest enemy. Ties go to class priority (Tank, Bruiser, Caster/Slayer, Assassin), then to its current target. Earth Statues count as enemies to walk to.
+- **Path**: the shortest walk over empty tiles to any tile from which that enemy is within range. Allies and enemies block tiles, so units go around them. If that enemy can't be reached, the unit walks toward whichever enemy it can reach. If nothing can be reached, it waits and tries again.
+- **Reservation**: a unit claims the hex it is stepping into the moment it starts the step, so two units never end up on the same hex.
+- **Retargeting**: the target is chosen again after every step, so units turn toward closer enemies as the fight shifts.
+- Rooted units can't step. Placeholder units and Earth Statues never move. Abilities that move units (teleports, knockbacks) still work and cancel a step in progress.
+
 ## Combat
 - Time advances in 10 ms ticks; the timeout is 30 s. Teams alternate acting first every tick so neither side gets an edge. Simultaneous wipes are draws.
 - A unit's first basic attack can happen as soon as an enemy is in range; after that it waits `1 / attackSpeed` seconds.
