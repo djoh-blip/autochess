@@ -42,7 +42,7 @@ export function boardSvg(tokens: BoardToken[], opts: BoardOpts = {}): string {
   const h = HEX * 1.5 * (BOARD_ROWS - 1) + HEX * 2 + PAD * 2 + 16;
   const split = BOARD_ROWS - DEPLOY_ROWS;
   let s = `<svg class="board ${opts.cls ?? ''}" viewBox="0 0 ${w.toFixed(0)} ${h.toFixed(0)}" preserveAspectRatio="xMidYMid meet">`;
-  s += `<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="18" fill="#0f141c" stroke="#2a3446" stroke-width="2"/>`;
+  s += `<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="18" fill="url(#g-wood)" stroke="#6b5330" stroke-width="2.5"/><rect x="8" y="8" width="${w - 16}" height="${h - 16}" rx="13" fill="#120d09" stroke="#a8864a" stroke-opacity="0.35" stroke-width="1"/>`;
   for (let row = 0; row < BOARD_ROWS; row++)
     for (let col = 0; col < BOARD_COLS; col++) {
       const { x, y } = hexCenter({ col, row });
