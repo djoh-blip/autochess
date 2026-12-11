@@ -30,3 +30,12 @@ These are implementation choices where the draft was silent or ambiguous. All ar
 ## Bots
 - Each purchase opportunity walks the build's priorities (then fallbacks) from the top and buys one copy of the first valid step. Gold for the round's planned XP purchase is reserved first; XP is bought after unit purchases.
 - Bots field the highest-level units first (plan order breaks ties), using the build's formation tiles, then a class-based default (Tanks/Bruisers front, Casters back). Bots don't sell in v0.1.
+
+## Fire units (content/roster.json)
+How the Fire unit descriptions were read where the wording left room:
+- **Assassin**: "lowest current Health" means the lowest absolute Health, anywhere on the board; Earth Statues are ignored. "Open hex nearest to the enemy" is the empty tile closest to that enemy (ties: closest to the Assassin). The 5 strikes land at 0, 0.25, 0.5, 0.75 and 1.0 s after the cast; the Assassin doesn't basic attack during them, a stun pauses them, and they stop if the target dies. Its 5 s cooldown starts at the cast.
+- **Bruiser**: splash hits every enemy adjacent to the main target (statues included). Each enemy hit takes the bonus magic damage and one Ignite stack.
+- **Caster**: Wild Fire can be centred on any hex within 4 of the Caster; it picks the one whose 1-hex area covers the most enemy units (ties: closer to the Caster). The zone keeps burning if the Caster dies. The 25% healing reduction applies to heals, Lifesteal and regeneration, not shields.
+- **Slayer**: the +35% Attack Speed applies from the next attack. The 3 s cooldown starts when Infused ends, so it casts at 4, 12, 20 and 28 s.
+- **Tank**: the shield % uses current Armor and Magic Resist (including trait bonuses). Any damage taken while the shield is up can trigger a wave, including Ignite ticks and true damage, but not a hit that kills the Tank. The 8 s cooldown starts when the shield breaks or expires.
+- Units not in the roster file are filled in with do-nothing placeholders (`completeRoster`).

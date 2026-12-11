@@ -33,3 +33,17 @@ export function placeholderRoster(): Roster {
   const builds = fixtureBuilds().map((b) => ({ ...b, id: b.id.replace('fx-', 'ph-'), label: b.label.replace('[Fixture]', '[Placeholder]') }));
   return { version: 'placeholder', units, builds };
 }
+
+/**
+ * Fill every element/class pairing the roster doesn't define with a placeholder unit, and use the
+ * placeholder bot builds when the roster has none. Real units always win.
+ */
+export function completeRoster(roster: Roster): Roster {
+  const have = new Set(roster.units.map((u) => `${u.element}/${u.cls}`));
+  const ph = placeholderRoster();
+  return {
+    version: roster.version,
+    units: [...roster.units, ...ph.units.filter((u) => !have.has(`${u.element}/${u.cls}`))],
+    builds: roster.builds.length ? roster.builds : ph.builds,
+  };
+}

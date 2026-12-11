@@ -7,9 +7,9 @@ export interface ValidationIssue {
 }
 
 const TARGETINGS = new Set([
-  'currentTarget', 'nearestEnemy', 'farthestEnemy', 'lowestHealthEnemy', 'highestHealthEnemy', 'lowestHealthAlly', 'self', 'allEnemies', 'allAllies',
+  'currentTarget', 'nearestEnemy', 'lowestCurrentHealthEnemy', 'bestAreaHex', 'farthestEnemy', 'lowestHealthEnemy', 'highestHealthEnemy', 'lowestHealthAlly', 'self', 'allEnemies', 'allAllies',
 ]);
-const EFFECT_TYPES = new Set(['damage', 'heal', 'shield', 'status', 'taunt', 'knockback', 'dash', 'buff']);
+const EFFECT_TYPES = new Set(['damage', 'heal', 'shield', 'status', 'taunt', 'knockback', 'dash', 'buff', 'healReduction', 'repeat', 'zone']);
 const DAMAGE_TYPES = new Set(['physical', 'magic', 'true']);
 
 /** Validate roster content. Returns an empty list when the data is loadable. */
@@ -38,7 +38,7 @@ export function validateRoster(roster: Roster, cfg: GameConfig): ValidationIssue
     if (u.cls === 'Tank' && u.range !== 1) add(p, 'Tanks always have basic attack range 1');
     if (u.basicAttack?.damageType && !DAMAGE_TYPES.has(u.basicAttack.damageType)) add(p, 'bad basicAttack.damageType');
     if (!u.ability) add(p, 'missing ability');
-    else validateAbility(u.ability, `${p}.ability`, add);
+    else validateAbility(u.ability, `${p}.ability`, add, u.basicAttack);
   });
 
   const unitKeys = new Set(roster.units.map((u) => pairingKey(u.element, u.cls)));
@@ -61,7 +61,10 @@ export function validateRoster(roster: Roster, cfg: GameConfig): ValidationIssue
   return issues;
 }
 
-function validateAbility(a: AbilityDef, p: string, add: (p: string, m: string) => void): void {
+function validateAbility(a: AbilityDef, p: string, add: (p: string, m: string) => void, basic?: UnitDef['basicAttack']): void {
+  (basic?.onHitEffects ?? []).forEach((fx, i) => {
+    if (!EFFECT_TYPES.has(fx.type)) add(`${p}.basicAttack.onHitEffects[${i}]`, `unknown effect type ${(fx as { type: string }).type}`);
+  });
   if (!a.id) add(p, 'missing id');
   if (a.kind !== 'active' && a.kind !== 'passive') add(p, 'kind must be active or passive');
   if (a.kind === 'active' && a.targeting && !TARGETINGS.has(a.targeting)) add(p, `unknown targeting ${a.targeting}`);
@@ -73,8 +76,13 @@ function validateAbility(a: AbilityDef, p: string, add: (p: string, m: string) =
     ['onEveryNthAttack.effects', a.onEveryNthAttack?.effects],
   ];
   if (!Array.isArray(a.effects)) add(p, 'effects must be an array');
+  const nested = (list: EffectDef[] | undefined): EffectDef[] =>
+    (list ?? []).flatMap((fx) => [
+      fx,
+      ...nested(fx.type === 'repeat' || fx.type === 'zone' ? fx.effects : fx.type === 'shield' ? fx.onDamaged?.effects : undefined),
+    ]);
   for (const [name, list] of lists) {
-    list?.forEach((fx, i) => {
+    nested(list).forEach((fx, i) => {
       const fp = `${p}.${name}[${i}]`;
       if (!EFFECT_TYPES.has(fx.type)) add(fp, `unknown effect type ${(fx as { type: string }).type}`);
       if (fx.type === 'damage' && !DAMAGE_TYPES.has(fx.damageType)) add(fp, 'bad damageType');

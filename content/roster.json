@@ -1,5 +1,165 @@
 {
-  "version": "0.0.0",
-  "units": [],
+  "version": "0.1.0",
+  "units": [
+    {
+      "id": "fire_assassin",
+      "label": "Fire Assassin",
+      "description": "Fire dagger wielder with a burning cloak",
+      "element": "Fire",
+      "cls": "Assassin",
+      "health": 700,
+      "armor": 15,
+      "magicResist": 15,
+      "attackPower": 80,
+      "magicPower": 0,
+      "attackSpeed": 1.0,
+      "range": 1,
+      "startCooldownMs": 3000,
+      "cooldownMs": 5000,
+      "ability": {
+        "id": "fire_assassin_ability",
+        "label": "Burning Flurry",
+        "kind": "active",
+        "targeting": "lowestCurrentHealthEnemy",
+        "reach": 20,
+        "effects": [
+          { "type": "dash", "to": "nearestToTarget" },
+          {
+            "type": "repeat",
+            "count": 5,
+            "intervalMs": 250,
+            "effects": [
+              { "type": "damage", "damageType": "physical", "flat": 12, "ratio": 0.3, "stat": "attackPower", "appliesIgnite": true }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "fire_bruiser",
+      "label": "Fire Bruiser",
+      "description": "Fire dancer who attacks with fiery waves",
+      "element": "Fire",
+      "cls": "Bruiser",
+      "health": 1050,
+      "armor": 25,
+      "magicResist": 20,
+      "attackPower": 65,
+      "magicPower": 0,
+      "attackSpeed": 0.9,
+      "range": 2,
+      "startCooldownMs": 0,
+      "cooldownMs": 0,
+      "basicAttack": {
+        "splashAdjacentPct": 0.5,
+        "onHitEffects": [
+          { "type": "damage", "damageType": "magic", "flat": 16, "ratio": 0.3, "stat": "magicPower", "appliesIgnite": true }
+        ]
+      },
+      "ability": { "id": "fire_bruiser_passive", "label": "Fiery Waves", "kind": "passive", "effects": [] }
+    },
+    {
+      "id": "fire_caster",
+      "label": "Fire Caster",
+      "description": "Fire mage with a burning orb",
+      "element": "Fire",
+      "cls": "Caster",
+      "health": 650,
+      "armor": 15,
+      "magicResist": 20,
+      "attackPower": 45,
+      "magicPower": 0,
+      "attackSpeed": 0.75,
+      "range": 4,
+      "startCooldownMs": 4000,
+      "cooldownMs": 6000,
+      "ability": {
+        "id": "fire_caster_ability",
+        "label": "Wild Fire",
+        "kind": "active",
+        "targeting": "bestAreaHex",
+        "reach": 4,
+        "areaRadius": 1,
+        "effects": [
+          {
+            "type": "zone",
+            "radius": 1,
+            "hits": 3,
+            "intervalMs": 1000,
+            "effects": [
+              { "type": "damage", "damageType": "magic", "flat": 64, "ratio": 0.75, "stat": "magicPower", "appliesIgnite": true },
+              { "type": "healReduction", "pct": 0.25, "durationMs": 3000 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "fire_slayer",
+      "label": "Fire Slayer",
+      "description": "Fire archer with a short fire bow",
+      "element": "Fire",
+      "cls": "Slayer",
+      "health": 850,
+      "armor": 15,
+      "magicResist": 15,
+      "attackPower": 75,
+      "magicPower": 0,
+      "attackSpeed": 1.0,
+      "range": 5,
+      "startCooldownMs": 4000,
+      "cooldownMs": 3000,
+      "ability": {
+        "id": "fire_slayer_ability",
+        "label": "Infused",
+        "kind": "active",
+        "targeting": "self",
+        "activeDurationMs": 5000,
+        "cooldownAfterActiveEnds": true,
+        "effects": [
+          { "type": "buff", "who": "self", "durationMs": 5000, "modifiers": { "percent": { "attackSpeed": 0.35 } }, "igniteOnAttack": true }
+        ]
+      }
+    },
+    {
+      "id": "fire_tank",
+      "label": "Fire Tank",
+      "description": "Fire knight who fights and shields himself with fiery hands",
+      "element": "Fire",
+      "cls": "Tank",
+      "health": 1250,
+      "armor": 45,
+      "magicResist": 35,
+      "attackPower": 45,
+      "magicPower": 0,
+      "attackSpeed": 0.8,
+      "range": 1,
+      "startCooldownMs": 2000,
+      "cooldownMs": 8000,
+      "ability": {
+        "id": "fire_tank_ability",
+        "label": "Fiery Guard",
+        "kind": "active",
+        "targeting": "self",
+        "activeDurationMs": 4000,
+        "cooldownAfterActiveEnds": true,
+        "effects": [
+          {
+            "type": "shield",
+            "who": "self",
+            "durationMs": 4000,
+            "maxHealthPct": { "base": 12, "armorRatio": 0.2, "magicResistRatio": 0.2 },
+            "endsActiveWindow": true,
+            "onDamaged": {
+              "internalCooldownMs": 750,
+              "effects": [
+                { "type": "damage", "damageType": "magic", "flat": 24, "ratio": 0.4, "stat": "magicPower", "area": { "radius": 2, "center": "self" }, "appliesIgnite": true }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
   "builds": []
 }

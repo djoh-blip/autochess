@@ -9,6 +9,7 @@ import {
   buyFromShop,
   buyXp,
   championCandidates,
+  completeRoster,
   computeTraits,
   createMatch,
   fielded,
@@ -72,7 +73,10 @@ function loadRoster(choice: RosterChoice): { roster: Roster; note: string } {
   if (choice === 'fixture') return { roster: fixtureRoster(), note: 'Using TEST FIXTURE units (invented stats, for checking combat systems only).' };
   if (choice === 'content' && content.units.length > 0) {
     const issues = validateRoster(content, cfg);
-    if (issues.length === 0) return { roster: content, note: '' };
+    if (issues.length === 0) {
+      const missing = 60 - content.units.length;
+      return { roster: completeRoster(content), note: missing > 0 ? `${content.units.length} real units loaded; the other ${missing} pairings are placeholders that do nothing in combat.` : '' };
+    }
     return { roster: placeholderRoster(), note: `content/roster.json has ${issues.length} problem(s): ${issues.slice(0, 3).map((i) => `${i.path}: ${i.message}`).join('; ')}. Using placeholders.` };
   }
   return { roster: placeholderRoster(), note: 'No roster yet: units are placeholders that do nothing in combat (fights time out). Shop, pools, economy, traits and bots all work.' };
