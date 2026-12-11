@@ -131,13 +131,38 @@ interface Shield {
   amount: number;
   expiresAt: number;
   pairId?: number;
+  onDamaged?: { effects: EffectDef[]; internalCooldownMs: number };
+  nextReactAt?: number;
 }
 
 interface Buff {
   mods: StatModifiers;
   until: number;
   pairId?: number;
+  igniteOnAttack?: boolean;
 }
+
+interface Scheduled {
+  at: number;
+  targetId: number;
+  effects: EffectDef[];
+  eff: number;
+  pairId?: number;
+}
+
+interface Zone {
+  team: 0 | 1;
+  srcId: number;
+  center: Hex;
+  radius: number;
+  remaining: number;
+  intervalMs: number;
+  nextAt: number;
+  effects: EffectDef[];
+}
+
+/** Synthetic ability context for effects that are not a cast (on-hit effects, shield waves, zones). */
+const TRIGGER_AB: AbilityDef = { id: 'trigger', kind: 'active', targeting: 'currentTarget', effects: [] };
 
 interface Ent {
   id: number;
@@ -186,6 +211,15 @@ interface Ent {
   markUntil: number;
   lightAmpUntil: number;
   ignite: { sources: number[]; expiresAt: number; nextTickAt: number } | null;
+  healReductionUntil: number;
+  healReductionPct: number;
+  /** Multi-hit channel (repeat effect) in progress until this time; blocks basic attacks unless attacksDuringCast. */
+  channelUntil: number;
+  scheduled: Scheduled[];
+  /** Hex chosen by 'bestAreaHex' targeting for the current cast. */
+  abilityHex: Hex | null;
+  /** Shield whose break/expiry ends the ability's active window. */
+  linkedShield: Shield | null;
   // trait state
   darkKilled: boolean;
   darkSurviveUsed: boolean;
@@ -245,6 +279,7 @@ class CombatSim {
   private log: CombatEvent[] = [];
   private frames: Frame[] = [];
   private pairSeq = 1;
+  private zones: Zone[] = [];
   private recordFrames: boolean;
   private championUids: [string | null, string | null] = [null, null];
 
@@ -474,6 +509,12 @@ class CombatSim {
       markUntil: NO_TIME,
       lightAmpUntil: NO_TIME,
       ignite: null,
+      healReductionUntil: NO_TIME,
+      healReductionPct: 0,
+      channelUntil: NO_TIME,
+      scheduled: [],
+      abilityHex: null,
+      linkedShield: null,
       darkKilled: false,
       darkSurviveUsed: false,
       metalProgress: 0,
@@ -649,6 +690,10 @@ class CombatSim {
       }
       // Expire shields and buffs.
       if (e.shields.length) e.shields = e.shields.filter((s) => s.expiresAt > this.t && s.amount > 0);
+      if (e.linkedShield && !e.shields.includes(e.linkedShield)) {
+        e.linkedShield = null;
+        if (e.pendingCooldownAfterActive) e.activeUntil = Math.min(e.activeUntil, this.t);
+      }
       if (e.buffs.length) e.buffs = e.buffs.filter((b) => b.until > this.t);
       // Timed ability end -> start cooldown.
       if (e.pendingCooldownAfterActive && this.t >= e.activeUntil) {
@@ -656,7 +701,22 @@ class CombatSim {
         e.cooldownReadyAt = this.t + this.repeatCooldown(e);
       }
     }
+    // Ground zones (keep working even if the caster has died).
+    for (const z of this.zones) {
+      while (z.remaining > 0 && this.t >= z.nextAt) {
+        this.zoneHit(z);
+        z.nextAt += z.intervalMs;
+      }
+    }
+    this.zones = this.zones.filter((z) => z.remaining > 0);
     for (const team of this.teams) this.updateIceTier(team);
+  }
+
+  private zoneHit(z: Zone): void {
+    z.remaining -= 1;
+    const src = this.ents[z.srcId];
+    const inside = this.ents.filter((o) => o.alive && o.team !== z.team && hexDistance(z.center, o.hex) <= z.radius);
+    for (const o of inside) if (o.alive) this.applyEffects(src, TRIGGER_AB, z.effects, o.id, 1, undefined, true);
   }
 
   // ---------------------------------------------------------------- unit actions
@@ -664,6 +724,28 @@ class CombatSim {
   private act(e: Ent): void {
     const ability = e.def!.ability;
     const stunned = this.t < e.stunUntil;
+    // Scheduled multi-hits (repeat effects) follow the ability's crowd-control behaviour.
+    if (e.scheduled.length) {
+      const behavior = ability.ccBehavior ?? 'pause';
+      if (stunned && behavior === 'cancel') {
+        e.scheduled = [];
+        e.channelUntil = this.t;
+      } else if (stunned && behavior === 'pause') {
+        for (const sc of e.scheduled) sc.at += this.cfg.combat.tickMs;
+        e.channelUntil += this.cfg.combat.tickMs;
+      } else {
+        const due = e.scheduled.filter((sc) => sc.at <= this.t);
+        e.scheduled = e.scheduled.filter((sc) => sc.at > this.t);
+        for (const sc of due) {
+          if (!this.ents[sc.targetId].alive) {
+            e.scheduled = [];
+            e.channelUntil = this.t;
+            break;
+          }
+          this.applyEffects(e, TRIGGER_AB, sc.effects, sc.targetId, sc.eff, sc.pairId);
+        }
+      }
+    }
     if (e.cast) {
       const behavior = ability.ccBehavior ?? 'pause';
       if (stunned && behavior === 'cancel') {
@@ -681,7 +763,7 @@ class CombatSim {
     if (stunned) return;
 
     // Start an ability.
-    if (!e.cast && ability.kind === 'active' && this.t >= e.cooldownReadyAt && !e.pendingCooldownAfterActive) {
+    if (!e.cast && this.t >= e.channelUntil && ability.kind === 'active' && this.t >= e.cooldownReadyAt && !e.pendingCooldownAfterActive) {
       const target = this.pickAbilityTarget(e, ability);
       if (target !== undefined) {
         const castTime = ability.castTimeMs ?? 0;
@@ -694,7 +776,7 @@ class CombatSim {
     }
 
     // Basic attack.
-    if (e.cast && !ability.attacksDuringCast) return;
+    if ((e.cast || this.t < e.channelUntil) && !ability.attacksDuringCast) return;
     if (this.t >= e.nextAttackAt) {
       const target = this.acquireBasicTarget(e);
       if (target) {
@@ -738,11 +820,22 @@ class CombatSim {
     const team = this.teams[e.team];
     e.attackCount += 1;
     const shieldedBefore = this.shieldTotal(target) > 0;
-    const dtype: DamageType = e.def!.basicAttack?.damageType ?? 'physical';
-    this.dealDamage(e, target, this.stat(e, 'attackPower'), dtype, { direct: true, basic: true });
-    // Fire: designated Ignite hits.
-    const n = e.def!.basicAttack?.igniteEveryN ?? 0;
-    if (n > 0 && e.attackCount % n === 0 && target.alive) this.addIgnite(e, target);
+    const ba = e.def!.basicAttack;
+    const dtype: DamageType = ba?.damageType ?? 'physical';
+    const ap = this.stat(e, 'attackPower');
+    // Splash targets are fixed before the main hit lands.
+    const splash = ba?.splashAdjacentPct
+      ? this.ents.filter((o) => o.alive && o.team !== e.team && o !== target && hexDistance(o.hex, target.hex) === 1)
+      : [];
+    this.dealDamage(e, target, ap, dtype, { direct: true, basic: true });
+    for (const o of splash) this.dealDamage(e, o, ap * ba!.splashAdjacentPct!, dtype, { direct: true, basic: true });
+    const hit = [target, ...splash];
+    // Fire: designated Ignite hits (content cadence, or an active buff such as Infused).
+    const n = ba?.igniteEveryN ?? 0;
+    const buffIgnite = e.buffs.some((b) => b.igniteOnAttack && b.until > this.t);
+    if (((n > 0 && e.attackCount % n === 0) || buffIgnite) && target.alive) this.addIgnite(e, target);
+    // On-hit effects for every enemy hit (target and splash).
+    if (ba?.onHitEffects?.length) for (const o of hit) if (o.alive) this.applyEffects(e, TRIGGER_AB, ba.onHitEffects, o.id, 1, undefined);
     // Slayer: bonus true damage % of target Max Health, once per enemy per attack.
     if (e.cls === 'Slayer' && team.tiers.Slayer >= 0 && target.alive) {
       const tier = team.tiers.Slayer;
@@ -763,6 +856,7 @@ class CombatSim {
   private pickAbilityTarget(e: Ent, ab: AbilityDef): number | undefined {
     const reach = ab.reach ?? e.range;
     const tg = ab.targeting ?? 'currentTarget';
+    if (tg === 'bestAreaHex') e.abilityHex = null;
     if (tg === 'self' || tg === 'allAllies') return e.id;
     const enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
     if (tg === 'allEnemies') return enemies.length ? enemies[0].id : undefined;
@@ -778,6 +872,26 @@ class CombatSim {
         return inReach.sort(byDist)[0]?.id;
       case 'farthestEnemy':
         return inReach.sort((a, b) => -byDist(a, b) || a.id - b.id)[0]?.id;
+      case 'lowestCurrentHealthEnemy':
+        return inReach.filter((o) => !o.statue).sort((a, b) => a.hp - b.hp || a.id - b.id)[0]?.id;
+      case 'bestAreaHex': {
+        const r = ab.areaRadius ?? 1;
+        const units = enemies.filter((o) => !o.statue);
+        let best: { hex: Hex; n: number; d: number } | null = null;
+        for (let row = 0; row < this.cfg.board.rows; row++)
+          for (let col = 0; col < this.cfg.board.cols; col++) {
+            const h = { col, row };
+            const d = hexDistance(e.hex, h);
+            if (d > reach) continue;
+            const n = units.filter((o) => hexDistance(h, o.hex) <= r).length;
+            // Most enemies; ties: closer to the caster, then lower row, then lower column.
+            if (n > 0 && (!best || n > best.n || (n === best.n && d < best.d))) best = { hex: h, n, d };
+          }
+        if (!best) return undefined;
+        e.abilityHex = best.hex;
+        const c = best.hex;
+        return units.filter((o) => hexDistance(c, o.hex) <= r).sort((a, b) => hexDistance(c, a.hex) - hexDistance(c, b.hex) || a.id - b.id)[0].id;
+      }
       case 'lowestHealthEnemy':
         return inReach.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0]?.id;
       case 'highestHealthEnemy':
@@ -822,14 +936,14 @@ class CombatSim {
     e.cooldownReadyAt = this.t + this.repeatCooldown(e);
   }
 
-  private applyEffects(e: Ent, ab: AbilityDef, effects: EffectDef[], targetId: number, eff: number, pairId: number | undefined): void {
+  private applyEffects(e: Ent, ab: AbilityDef, effects: EffectDef[], targetId: number, eff: number, pairId: number | undefined, _fromZone = false): void {
     const tc = this.cfg.traits;
     const team = this.teams[e.team];
     const primary = this.ents[targetId];
     const isIce = e.element === 'Ice' && team.iceTier >= 0;
     const tg = ab.targeting ?? 'currentTarget';
     for (const fx of effects) {
-      if (!e.alive && fx.type !== 'damage') continue;
+      if (!e.alive && fx.type !== 'damage' && fx.type !== 'healReduction') continue;
       const enemyTargets = (area?: { radius: number; center?: 'target' | 'self' }): Ent[] => {
         if (tg === 'allEnemies') return this.ents.filter((o) => o.alive && o.team !== e.team);
         if (!area) return primary && primary.alive && primary.team !== e.team ? [primary] : [];
@@ -859,8 +973,35 @@ class CombatSim {
           for (const o of allyTargets(fx.who, fx.area)) this.heal(e, o, this.scaled(e, o, fx) * eff);
           break;
         case 'shield':
-          for (const o of allyTargets(fx.who, fx.area)) this.addShield(e, o, this.scaled(e, o, fx) * eff, fx.durationMs * eff, pairId);
+          for (const o of allyTargets(fx.who, fx.area)) {
+            const sh = this.addShield(e, o, this.scaled(e, o, fx) * eff, fx.durationMs * eff, pairId);
+            if (sh && fx.onDamaged) sh.onDamaged = fx.onDamaged;
+            if (sh && fx.endsActiveWindow) o.linkedShield = sh;
+          }
           break;
+        case 'healReduction':
+          for (const o of enemyTargets(fx.area)) {
+            o.healReductionUntil = this.t + fx.durationMs * eff;
+            o.healReductionPct = fx.pct;
+          }
+          break;
+        case 'repeat': {
+          if (!primary || !primary.alive) break;
+          for (let i = 0; i < fx.count; i++) {
+            if (i === 0) this.applyEffects(e, TRIGGER_AB, fx.effects, primary.id, eff, pairId);
+            else e.scheduled.push({ at: this.t + i * fx.intervalMs, targetId: primary.id, effects: fx.effects, eff, pairId });
+          }
+          e.channelUntil = Math.max(e.channelUntil, this.t + (fx.count - 1) * fx.intervalMs);
+          break;
+        }
+        case 'zone': {
+          const center = e.abilityHex ?? primary?.hex ?? e.hex;
+          const z: Zone = { team: e.team, srcId: e.id, center: { ...center }, radius: fx.radius, remaining: fx.hits, intervalMs: fx.intervalMs, nextAt: this.t + fx.intervalMs, effects: fx.effects };
+          this.zoneHit(z);
+          if (z.remaining > 0) this.zones.push(z);
+          this.emit('zone', e.team, `${e.uid} places a zone at ${center.col},${center.row}`);
+          break;
+        }
         case 'status':
           for (const o of enemyTargets(fx.area)) {
             if (fx.status === 'stun') this.applyStun(o, fx.durationMs * eff);
@@ -889,7 +1030,7 @@ class CombatSim {
             const existing = pairId !== undefined ? o.buffs.find((b) => b.pairId === pairId) : undefined;
             const until = this.t + fx.durationMs * eff;
             if (existing) existing.until = Math.max(existing.until, until);
-            else o.buffs.push({ mods: fx.modifiers, until, pairId });
+            else o.buffs.push({ mods: fx.modifiers, until, pairId, igniteOnAttack: fx.igniteOnAttack });
           }
           break;
         }
@@ -898,7 +1039,11 @@ class CombatSim {
   }
 
   private scaled(src: Ent, target: Ent, v: ScaledValue): number {
-    const flat = (v.flat ?? 0) * levelMultiplier(src.level);
+    let flat = (v.flat ?? 0) * levelMultiplier(src.level);
+    if (v.maxHealthPct) {
+      const p = v.maxHealthPct;
+      flat += (src.maxHp * (p.base + (p.armorRatio ?? 0) * this.stat(src, 'armor') + (p.magicResistRatio ?? 0) * this.stat(src, 'magicResist'))) / 100;
+    }
     const statOwner = v.statOf === 'target' ? target : src;
     const stat = v.ratio ? this.readScalingStat(statOwner, v.stat ?? 'magicPower') : 0;
     return flat + (v.ratio ?? 0) * stat;
@@ -1042,6 +1187,7 @@ class CombatSim {
       this.metalPrevention(tgt, prevented);
     }
     // 5. Shields absorb first (soonest-expiring first), then Health.
+    const reactive = dmg > 0 ? tgt.shields.filter((sh) => sh.onDamaged && sh.amount > 0 && sh.expiresAt > this.t) : [];
     let remaining = dmg;
     let absorbed = 0;
     tgt.shields.sort((a, b) => a.expiresAt - b.expiresAt);
@@ -1077,6 +1223,13 @@ class CombatSim {
     }
     const applied = absorbed + hpLost;
     if (src) src.damageDealt += applied;
+    // Reactive shields (e.g. Fire Tank waves): taking damage while shielded, including the breaking hit.
+    for (const sh of reactive) {
+      if (this.t >= (sh.nextReactAt ?? -Infinity) && (tgt.alive || died)) {
+        sh.nextReactAt = this.t + sh.onDamaged!.internalCooldownMs;
+        if (!died) this.applyEffects(tgt, { ...TRIGGER_AB, targeting: 'self' }, sh.onDamaged!.effects, tgt.id, 1, undefined);
+      }
+    }
     // 6. Lifesteal (post-mitigation, includes shield damage, excludes overkill).
     if (src && !src.statue && src.alive && applied > 0) {
       const ls = this.lifesteal(src, tgt);
@@ -1160,6 +1313,7 @@ class CombatSim {
     let mult = 1;
     if (team.tiers.Nature >= 3) mult += tc.Nature.healingReceived;
     if (tgt.element === 'Light' && team.lightTier >= 0) mult += tc.Light.healShieldBonus[team.lightTier];
+    if (this.t < tgt.healReductionUntil) mult *= 1 - tgt.healReductionPct;
     const eff = Math.min(amount * mult, tgt.maxHp - tgt.hp);
     if (eff <= 0) return 0;
     tgt.hp += eff;
@@ -1168,8 +1322,8 @@ class CombatSim {
     return eff;
   }
 
-  private addShield(src: Ent, tgt: Ent, amount: number, durationMs: number, pairId?: number): void {
-    if (!tgt.alive || amount <= 0 || tgt.statue) return;
+  private addShield(src: Ent, tgt: Ent, amount: number, durationMs: number, pairId?: number): Shield | null {
+    if (!tgt.alive || amount <= 0 || tgt.statue) return null;
     const tc = this.cfg.traits;
     const team = this.teams[tgt.team];
     let amt = amount;
@@ -1177,14 +1331,19 @@ class CombatSim {
     const expiresAt = this.t + durationMs;
     // Water pair: keep the larger remaining shield from the two casts.
     const existing = pairId !== undefined ? tgt.shields.find((s) => s.pairId === pairId) : undefined;
+    let sh: Shield;
     if (existing) {
       if (amt > existing.amount) {
         existing.amount = amt;
         existing.expiresAt = expiresAt;
       }
-    } else tgt.shields.push({ amount: amt, expiresAt, pairId });
-    src.healingDone += 0;
+      sh = existing;
+    } else {
+      sh = { amount: amt, expiresAt, pairId };
+      tgt.shields.push(sh);
+    }
     this.lightTrigger(tgt);
+    return sh;
   }
 
   private lightTrigger(e: Ent): void {
@@ -1284,8 +1443,25 @@ class CombatSim {
     }
   }
 
-  private dash(e: Ent, tgt: Ent, to: 'adjacentToTarget' | 'awayFromTarget'): void {
-    if (to === 'adjacentToTarget') {
+  private dash(e: Ent, tgt: Ent, to: 'adjacentToTarget' | 'awayFromTarget' | 'nearestToTarget'): void {
+    if (to === 'nearestToTarget') {
+      let best: Hex | null = null;
+      let bd = Infinity;
+      let bc = Infinity;
+      for (let row = 0; row < this.cfg.board.rows; row++)
+        for (let col = 0; col < this.cfg.board.cols; col++) {
+          const h = { col, row };
+          if (this.occ.has(hexKey(h))) continue;
+          const d = hexDistance(h, tgt.hex);
+          const c = hexDistance(h, e.hex);
+          if (d < bd || (d === bd && c < bc)) {
+            best = h;
+            bd = d;
+            bc = c;
+          }
+        }
+      if (best && bd < hexDistance(e.hex, tgt.hex)) this.moveTo(e, best);
+    } else if (to === 'adjacentToTarget') {
       const opts = neighbors(tgt.hex)
         .filter((h) => !this.occ.has(hexKey(h)))
         .sort((a, b) => hexDistance(e.hex, a) - hexDistance(e.hex, b) || a.row - b.row || a.col - b.col);

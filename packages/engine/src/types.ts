@@ -42,6 +42,8 @@ export type AbilityTargeting =
   | 'nearestEnemy'
   | 'farthestEnemy' // farthest enemy within reach
   | 'lowestHealthEnemy' // lowest current Health % within reach
+  | 'lowestCurrentHealthEnemy' // lowest absolute current Health within reach (units only, not statues)
+  | 'bestAreaHex' // the hex within reach whose area (ability.areaRadius) covers the most enemy units
   | 'highestHealthEnemy'
   | 'lowestHealthAlly' // lowest Health % ally within reach (including self)
   | 'self'
@@ -58,6 +60,8 @@ export interface AreaDef {
 
 /** Scaling term: flat * levelMultiplier + ratio * currentStat. */
 export interface ScaledValue {
+  /** Extra term: maxHealth * (base + armorRatio * Armor + magicResistRatio * Magic Resist) / 100 (caster's current stats). */
+  maxHealthPct?: { base: number; armorRatio?: number; magicResistRatio?: number };
   flat?: number;
   ratio?: number;
   stat?: ScalingStat; // stat of the caster used by `ratio` (default magicPower)
@@ -76,17 +80,33 @@ export type EffectDef =
       appliesIgnite?: boolean;
     } & ScaledValue)
   | ({ type: 'heal'; who?: 'target' | 'self'; area?: AreaDef } & ScaledValue)
-  | ({ type: 'shield'; who?: 'target' | 'self'; durationMs: number; area?: AreaDef } & ScaledValue)
+  | ({
+      type: 'shield';
+      who?: 'target' | 'self';
+      durationMs: number;
+      area?: AreaDef;
+      /** While this shield is up, taking damage (including the hit that breaks it) triggers these effects, centred on the shielded unit. */
+      onDamaged?: { effects: EffectDef[]; internalCooldownMs: number };
+      /** The ability's active window ends when this shield breaks or expires (pair with cooldownAfterActiveEnds). */
+      endsActiveWindow?: boolean;
+    } & ScaledValue)
+  | { type: 'healReduction'; pct: number; durationMs: number; area?: AreaDef }
+  /** Repeat `effects` on the primary target `count` times, `intervalMs` apart (first immediately). Stops if the target dies. */
+  | { type: 'repeat'; count: number; intervalMs: number; effects: EffectDef[] }
+  /** Ground zone at the primary hex/target: applies `effects` to enemies inside on cast and every `intervalMs`, `hits` times total. */
+  | { type: 'zone'; radius: number; hits: number; intervalMs: number; effects: EffectDef[] }
   | { type: 'status'; status: 'stun' | 'root'; durationMs: number; area?: AreaDef }
   | { type: 'taunt'; durationMs: number; area?: AreaDef } // targets are forced to attack the caster
   | { type: 'knockback'; distance: number } // pushes the target away from the caster
-  | { type: 'dash'; to: 'adjacentToTarget' | 'awayFromTarget' } // moves the caster
+  | { type: 'dash'; to: 'adjacentToTarget' | 'awayFromTarget' | 'nearestToTarget' } // moves the caster
   | {
       type: 'buff';
       who?: 'self' | 'target';
       durationMs: number;
       modifiers: StatModifiers;
       area?: AreaDef;
+      /** While active, every basic attack applies Ignite. */
+      igniteOnAttack?: boolean;
     };
 
 export interface AbilityDef {
@@ -95,6 +115,8 @@ export interface AbilityDef {
   kind: 'active' | 'passive';
   /** Active only: how the primary target is chosen. */
   targeting?: AbilityTargeting;
+  /** For 'bestAreaHex' targeting: the area radius used to count enemies. */
+  areaRadius?: number;
   /** Active only: reach in hexes (separate from basic attack range). Default: unit's basic range. */
   reach?: number;
   /** Time from cast start to effect resolution, ms. 0 = instant. */
@@ -123,6 +145,10 @@ export interface BasicAttackDef {
   damageType?: DamageType;
   /** Ignite designated hit: every Nth basic attack applies Ignite (1 = every attack). 0/undefined = never. */
   igniteEveryN?: number;
+  /** Splash: each enemy adjacent to the target also takes this fraction of the basic attack's damage. */
+  splashAdjacentPct?: number;
+  /** Applied to every enemy hit by a basic attack (target and splash), e.g. bonus damage + Ignite. */
+  onHitEffects?: EffectDef[];
 }
 
 export interface StatModifiers {
@@ -149,6 +175,8 @@ export interface UnitDef {
   id: string;
   /** Design label shown to players. */
   label: string;
+  /** Optional design description. */
+  description?: string;
   element: Element;
   cls: UnitClass;
   /** Level 1 values. */
