@@ -1,12 +1,11 @@
 /**
- * Minimal playtest UI. Everything game-related comes from @autochess/engine; this file only renders
- * state and turns clicks into engine actions.
+ * Playtest client. Everything game-related comes from @autochess/engine; this file only renders state and
+ * turns clicks and drags into engine actions. Art lives in art.ts, the hex board in board.ts.
  */
 import {
   CLASSES,
   DEFAULT_CONFIG,
   ELEMENTS,
-  activePlayers,
   buyFromShop,
   buyXp,
   championCandidates,
@@ -14,8 +13,6 @@ import {
   createMatch,
   fielded,
   fixtureRoster,
-  hexToPixel,
-  hexDistance,
   moveUnit,
   opponentLabel,
   pairingKey,
@@ -34,6 +31,7 @@ import {
   sellUnit,
   stageOf,
   statueCount,
+  totalUnitCost,
   validatePracticeTeam,
   validateRoster,
   xpForLevel,
@@ -42,19 +40,29 @@ import {
   type CombatResult,
   type CombatTeamInput,
   type Element,
+  type FightRecord,
   type Frame,
   type Hex,
   type MatchState,
   type PairingKey,
+  type PlayerState,
   type Roster,
   type SeatSetup,
   type TeamTraits,
+  type TraitStatus,
   type UnitClass,
 } from '@autochess/engine';
 import rosterJson from '../../../content/roster.json';
+import { EL_COLOR, classIcon, elementDot, tokenDefs, tokenSvg, type TokenOpts } from './art.ts';
+import { boardSvg, replayTokens, teamTokens, type BoardToken } from './board.ts';
 
 const cfg = DEFAULT_CONFIG;
 const app = document.getElementById('app')!;
+
+// Shared gradients for every SVG on the page.
+const defsHost = document.createElement('div');
+defsHost.innerHTML = `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${tokenDefs()}</svg>`;
+document.body.prepend(defsHost);
 
 // ------------------------------------------------------------------ roster loading
 
@@ -70,99 +78,224 @@ function loadRoster(choice: RosterChoice): { roster: Roster; note: string } {
   return { roster: placeholderRoster(), note: 'No roster yet: units are placeholders that do nothing in combat (fights time out). Shop, pools, economy, traits and bots all work.' };
 }
 
-// ------------------------------------------------------------------ helpers
+// ------------------------------------------------------------------ small helpers
 
-const EL_COLOR: Record<Element, string> = {
-  Fire: '#e0533d', Electric: '#e8d23a', Wind: '#8fd6c2', Ice: '#8fc7ff', Water: '#3d7fe0', Nature: '#57b55a',
-  Earth: '#a57a4a', Magma: '#c8461d', Metal: '#9aa3ad', Arcane: '#b05ad6', Light: '#f3eec5', Dark: '#5b4a7a',
-};
-const CLS_SHORT: Record<UnitClass, string> = { Assassin: 'As', Bruiser: 'Br', Caster: 'Ca', Slayer: 'Sl', Tank: 'Ta' };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const short = (k: PairingKey) => {
+const unitName = (k: PairingKey) => {
   const { element, cls } = parsePairingKey(k);
-  return `${element.slice(0, 3)} ${CLS_SHORT[cls]}`;
+  return `${element} ${cls}`;
 };
+const isElement = (n: string): n is Element => (ELEMENTS as readonly string[]).includes(n);
 
-interface BoardEnt {
-  hex: Hex; // absolute board coords
-  label: string;
-  sub?: string;
-  color: string;
-  team: 0 | 1;
-  hp?: number; // 0..1
-  shield?: number;
-  dead?: boolean;
-  statue?: boolean;
-  selected?: boolean;
-  flags?: string;
+const HEART = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C1 8.3 3.2 4.5 6.9 4.5c2.1 0 3.5 1.1 5.1 3 1.6-1.9 3-3 5.1-3 3.7 0 5.9 3.8 4.5 7.2C19.5 16.4 12 21 12 21z" fill="#ff5a6e"/></svg>';
+const COIN = '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="#f5c542" stroke="#a87b12" stroke-width="2"/><path d="M12 7v10M9 9.5h4.5a1.8 1.8 0 010 3.6H10.5a1.8 1.8 0 000 3.6H15" stroke="#8a6410" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>';
+
+function miniToken(o: Omit<TokenOpts, 'x' | 'y' | 'r'>, size = 52): string {
+  return `<svg width="${size}" height="${size}" viewBox="-30 -32 60 60">${tokenSvg({ ...o, x: 0, y: 0, r: 22 })}</svg>`;
 }
 
-const SIZE = 25;
-function boardSvg(ents: BoardEnt[], opts: { clickable?: 'home' | 'all' | 'none'; highlight?: (h: Hex) => boolean } = {}): string {
-  const w = Math.sqrt(3) * SIZE * 10.5 + 4;
-  const h = SIZE * 1.5 * 9 + SIZE * 2 + 4;
-  const pts = (cx: number, cy: number) =>
-    Array.from({ length: 6 }, (_, i) => {
-      const a = (Math.PI / 180) * (60 * i - 30);
-      return `${(cx + SIZE * Math.cos(a)).toFixed(1)},${(cy + SIZE * Math.sin(a)).toFixed(1)}`;
-    }).join(' ');
-  let s = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
-  for (let row = 0; row < 10; row++)
-    for (let col = 0; col < 10; col++) {
-      const { x, y } = hexToPixel({ col, row }, SIZE);
-      const home = row >= 5;
-      const hl = opts.highlight?.({ col, row });
-      const fill = hl ? '#3a4a2a' : home ? '#232a36' : '#2a2330';
-      const click = opts.clickable === 'all' || (opts.clickable === 'home' && home);
-      s += `<polygon points="${pts(x + 2, y + 2)}" fill="${fill}" stroke="#3a4152" ${click ? `data-col="${col}" data-row="${row}" style="cursor:pointer"` : ''}/>`;
-    }
-  for (const e of ents) {
-    if (e.dead) continue;
-    const { x, y } = hexToPixel(e.hex, SIZE);
-    const cx = x + 2;
-    const cy = y + 2;
-    const stroke = e.selected ? '#ffd54a' : e.team === 0 ? '#7fd1ff' : '#ff8a8a';
-    if (e.statue) s += `<rect x="${cx - 12}" y="${cy - 12}" width="24" height="24" fill="#6b5236" stroke="${stroke}" stroke-width="2" pointer-events="none"/>`;
-    else s += `<circle cx="${cx}" cy="${cy}" r="${SIZE * 0.72}" fill="${e.color}" stroke="${stroke}" stroke-width="${e.selected ? 3 : 2}" pointer-events="none"/>`;
-    s += `<text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="9" fill="#000" font-weight="600">${esc(e.label)}</text>`;
-    if (e.sub) s += `<text x="${cx}" y="${cy + 9}" text-anchor="middle" font-size="9" fill="#000">${esc(e.sub)}</text>`;
-    if (e.hp !== undefined) {
-      s += `<rect x="${cx - 16}" y="${cy - SIZE + 1}" width="32" height="4" fill="#400" pointer-events="none"/>`;
-      s += `<rect x="${cx - 16}" y="${cy - SIZE + 1}" width="${32 * Math.max(0, Math.min(1, e.hp))}" height="4" fill="#4caf50" pointer-events="none"/>`;
-      if (e.shield) s += `<rect x="${cx - 16}" y="${cy - SIZE - 3}" width="${32 * Math.min(1, e.shield)}" height="3" fill="#ddd" pointer-events="none"/>`;
-    }
-    if (e.flags) s += `<text x="${cx + 14}" y="${cy + 16}" font-size="10" fill="#fff">${esc(e.flags)}</text>`;
-  }
-  return s + '</svg>';
+// ------------------------------------------------------------------ traits
+
+function traitRow(x: TraitStatus, tierOverride?: number, extra = ''): string {
+  const tier = tierOverride ?? x.tier;
+  const on = tier >= 0;
+  const icon = isElement(x.name) ? elementDot(x.name, 14) : classIcon(x.name as UnitClass, 15);
+  const pips = x.thresholds.map((th, i) => `<span class="pip ${i <= tier ? 'on' : x.points >= th ? 'reach' : ''}">${th}</span>`).join('');
+  const color = isElement(x.name) ? EL_COLOR[x.name] : '#cfd6e6';
+  return `<div class="trait ${on ? 'on' : 'off'}" style="--tc:${color}" title="${esc(x.note ?? '')}">
+    <span class="t-icon">${icon}</span>
+    <span class="t-name">${x.name}</span>
+    <span class="t-pts">${x.points}</span>
+    <span class="t-pips">${pips}</span>
+    ${extra ? `<span class="t-extra">${esc(extra)}</span>` : ''}
+  </div>`;
 }
 
 function traitsHtml(t: TeamTraits, meters?: Frame['meters'][0]): string {
   const rows = Object.values(t.byName)
     .filter((x) => x.points > 0 || (t.counts[x.name] ?? 0) > 0)
     .sort((a, b) => b.tier - a.tier || b.points - a.points);
-  if (!rows.length) return '<div class="muted">No traits yet</div>';
+  if (!rows.length) return '<div class="empty">Field units to light up traits</div>';
   return rows
     .map((x) => {
-      let tier = x.tier;
+      let tier: number | undefined;
       let extra = '';
       if (meters) {
         if (x.name === 'Ice') tier = meters.ice;
         if (x.name === 'Light') tier = meters.light;
         if (x.name === 'Dark') {
           tier = meters.dark;
-          extra = ` pts ${meters.darkPoints}`;
+          extra = `${meters.darkPoints} pts`;
         }
         if (x.name === 'Metal') {
           tier = meters.metal;
-          extra = ` pts ${meters.metalPoints}`;
+          extra = `${meters.metalPoints} pts`;
         }
-        if (x.name === 'Wind') extra = ` stacks ${meters.windStacks}`;
-        if (x.name === 'Electric' && meters.thunder) extra = ' ⚡struck';
+        if (x.name === 'Wind') extra = `${meters.windStacks} stacks`;
+        if (x.name === 'Electric' && meters.thunder) extra = '⚡ struck';
       }
-      const on = tier >= 0;
-      return `<div class="${on ? 'on' : 'off'}">${x.name} ${on ? `T${tier + 1}` : '–'} · ${x.points} [${x.thresholds.join('/')}]${x.next !== null && !meters ? ` next ${x.next}` : ''}${extra}${x.note ? ` <span class="muted">(${esc(x.note)})</span>` : ''}</div>`;
+      return traitRow(x, tier, extra);
     })
     .join('');
+}
+
+// ------------------------------------------------------------------ drag and drop
+
+interface DragHandlers {
+  click(payload: string): void;
+  drop(payload: string, target: HTMLElement | null): void;
+  ghost(payload: string): string;
+}
+let dragHandlers: DragHandlers | null = null;
+let drag: { payload: string; x: number; y: number; moved: boolean; ghost: HTMLDivElement | null } | null = null;
+const DROP_SEL = '[data-col],[data-bench],[data-sell]';
+
+app.addEventListener('pointerdown', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement | SVGElement>('[data-drag]');
+  if (!el || e.button !== 0 || !dragHandlers) return;
+  drag = { payload: el.dataset.drag!, x: e.clientX, y: e.clientY, moved: false, ghost: null };
+  e.preventDefault();
+});
+window.addEventListener('pointermove', (e) => {
+  if (!drag || !dragHandlers) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) {
+    drag.moved = true;
+    drag.ghost = document.createElement('div');
+    drag.ghost.className = 'drag-ghost';
+    drag.ghost.innerHTML = dragHandlers.ghost(drag.payload);
+    document.body.appendChild(drag.ghost);
+    document.body.classList.add('dragging');
+  }
+  if (drag.ghost) {
+    drag.ghost.style.transform = `translate(${e.clientX - 32}px, ${e.clientY - 34}px)`;
+    document.querySelectorAll('.drop-hover').forEach((x) => x.classList.remove('drop-hover'));
+    document.elementFromPoint(e.clientX, e.clientY)?.closest(DROP_SEL)?.classList.add('drop-hover');
+  }
+});
+window.addEventListener('pointerup', (e) => {
+  if (!drag || !dragHandlers) return;
+  const d = drag;
+  drag = null;
+  // Find the drop target before hiding drag-only zones (like the sell overlay).
+  const target = d.moved ? (document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(DROP_SEL) ?? null) : null;
+  d.ghost?.remove();
+  document.body.classList.remove('dragging');
+  document.querySelectorAll('.drop-hover').forEach((x) => x.classList.remove('drop-hover'));
+  if (!d.moved) return dragHandlers.click(d.payload);
+  dragHandlers.drop(d.payload, target);
+});
+
+// ------------------------------------------------------------------ replay player (match + practice)
+
+interface Replay {
+  res: CombatResult;
+  flip: boolean;
+  t: number;
+  playing: boolean;
+  speed: number;
+  last: number;
+  raf: number;
+  lastMeters: number;
+  /** Rebuild the meters panel. */
+  meters: (frame: Frame) => string;
+  outcome: () => string;
+}
+let replay: Replay | null = null;
+
+function stopReplay(): void {
+  if (replay) cancelAnimationFrame(replay.raf);
+  replay = null;
+}
+
+function startReplay(res: CombatResult, flip: boolean, meters: Replay['meters'], outcome: Replay['outcome']): void {
+  stopReplay();
+  replay = { res, flip, t: 0, playing: true, speed: 2, last: performance.now(), raf: 0, lastMeters: -1e9, meters, outcome };
+  const r = replay;
+  const loop = (now: number) => {
+    if (replay !== r) return;
+    if (r.playing) {
+      r.t = Math.min(r.res.durationMs, r.t + (now - r.last) * r.speed);
+      if (r.t >= r.res.durationMs) r.playing = false;
+    }
+    r.last = now;
+    drawReplay();
+    r.raf = requestAnimationFrame(loop);
+  };
+  r.raf = requestAnimationFrame(loop);
+}
+
+function replayEnd(): number {
+  return replay ? replay.res.durationMs : 0;
+}
+
+/** Update only the replay parts of the page (board, clock, meters, outcome). */
+function drawReplay(force = false): void {
+  const r = replay;
+  if (!r) return;
+  const host = document.getElementById('board-host');
+  if (!host) return;
+  const { tokens, frame } = replayTokens(r.res, r.t, r.flip);
+  host.innerHTML = boardSvg(tokens, { clickable: 'none', cls: 'live-fight' });
+  const clock = document.getElementById('rp-clock');
+  if (clock) clock.textContent = `${(r.t / 1000).toFixed(1)}s / ${(r.res.durationMs / 1000).toFixed(1)}s`;
+  const scrub = document.getElementById('rp-scrub') as HTMLInputElement | null;
+  if (scrub && document.activeElement !== scrub) scrub.value = String(Math.round(r.t));
+  const play = document.getElementById('rp-play');
+  if (play) play.textContent = r.playing ? '❚❚' : '▶';
+  const m = document.getElementById('meters-host');
+  if (m && (force || Math.abs(r.t - r.lastMeters) > 250 || !r.playing)) {
+    m.innerHTML = r.meters(frame);
+    r.lastMeters = r.t;
+  }
+  const over = document.getElementById('rp-outcome');
+  if (over) {
+    const done = r.t >= r.res.durationMs;
+    if (done && !over.innerHTML) over.innerHTML = r.outcome();
+    if (!done && over.innerHTML) over.innerHTML = '';
+  }
+}
+
+function replayControls(extra = ''): string {
+  const r = replay!;
+  return `<div class="rp-bar">
+    <button id="rp-play" class="icon-btn">${r.playing ? '❚❚' : '▶'}</button>
+    <input id="rp-scrub" type="range" min="0" max="${replayEnd()}" step="10" value="${Math.round(r.t)}"/>
+    <span id="rp-clock" class="clock"></span>
+    <span class="speeds">${[1, 2, 4, 8].map((s) => `<button data-speed="${s}" class="chip ${r.speed === s ? 'sel' : ''}">${s}×</button>`).join('')}</span>
+    <button id="rp-skip" class="chip">Skip ⏭</button>
+    ${extra}
+  </div>`;
+}
+
+function wireReplayControls(): void {
+  const r = replay;
+  if (!r) return;
+  const play = document.getElementById('rp-play');
+  if (play)
+    play.onclick = () => {
+      if (r.t >= r.res.durationMs) r.t = 0;
+      r.playing = !r.playing;
+      r.last = performance.now();
+    };
+  const scrub = document.getElementById('rp-scrub') as HTMLInputElement | null;
+  if (scrub)
+    scrub.oninput = () => {
+      r.t = Number(scrub.value);
+      drawReplay(true);
+    };
+  document.getElementById('rp-skip')!.onclick = () => {
+    r.t = r.res.durationMs;
+    r.playing = false;
+    drawReplay(true);
+  };
+  app.querySelectorAll<HTMLElement>('[data-speed]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        r.speed = Number(b.dataset.speed);
+        app.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('sel', x === b));
+      }),
+  );
+  drawReplay(true);
 }
 
 // ------------------------------------------------------------------ app state
@@ -179,17 +312,30 @@ const ui = {
   note: '',
   error: '',
   selected: null as string | null,
-  pickingOffer: null as number | null,
   statueMode: null as number | null,
   inspect: null as number | null,
-  lastResult: null as { fightIdx: number; result: CombatResult; frame: number } | null,
-  timer: 0 as number,
+  fight: null as { rec: FightRecord; result: CombatResult } | null,
+  showLog: false,
 };
 
+let toastTimer = 0;
 function render(): void {
+  dragHandlers = null;
+  if (ui.screen !== 'match' || !ui.fight) {
+    if (ui.screen !== 'practice' || !practice.result) stopReplay();
+  }
   if (ui.screen === 'setup') renderSetup();
   else if (ui.screen === 'match') renderMatch();
   else renderPractice();
+  const err = ui.screen === 'practice' ? practice.error : ui.error;
+  if (err) {
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => document.querySelector('.toast')?.classList.add('gone'), 3000);
+  }
+}
+
+function toastHtml(msg: string): string {
+  return msg ? `<div class="toast">${esc(msg)}</div>` : '';
 }
 
 // ------------------------------------------------------------------ setup screen
@@ -200,29 +346,36 @@ function renderSetup(): void {
   const n = ui.seats - 1;
   while (ui.botBuilds.length < n) ui.botBuilds.push(builds[ui.botBuilds.length % Math.max(1, builds.length)]?.id ?? '');
   while (ui.botLuck.length < n) ui.botLuck.push(cfg.bots.defaultLuck);
+  const deco = ELEMENTS.map((e, i) => miniToken({ team: (i % 2) as 0 | 1, element: e, cls: CLASSES[i % CLASSES.length] }, 46)).join('');
   app.innerHTML = `
-    <h1>Autochess v0.1 playtest</h1>
-    ${note ? `<div class="banner">${esc(note)}</div>` : ''}
-    <div class="row">
-      <div class="panel col">
-        <h2>Match setup</h2>
-        <label>Seats <select id="seats">${cfg.seats.allowed.map((s) => `<option ${s === ui.seats ? 'selected' : ''}>${s}</option>`).join('')}</select> (you + ${n} bots)</label>
-        <label>Seed <input id="seed" value="${esc(ui.seed)}" size="10"/></label>
-        <label>Roster <select id="roster">
-          <option value="content" ${ui.rosterChoice === 'content' ? 'selected' : ''}>content/roster.json (placeholders while empty)</option>
-          <option value="fixture" ${ui.rosterChoice === 'fixture' ? 'selected' : ''}>Test fixtures (dev check only)</option>
-        </select></label>
-        <table><tr><th>Seat</th><th>Build</th><th>Bot Luck</th></tr>
-        ${Array.from({ length: n }, (_, i) => `<tr><td>Bot ${i + 1}</td>
-          <td><select data-build="${i}">${builds.map((b) => `<option value="${b.id}" ${b.id === ui.botBuilds[i] ? 'selected' : ''}>${esc(b.label)}</option>`).join('') || '<option>(no builds)</option>'}</select></td>
-          <td><select data-luck="${i}">${Array.from({ length: 10 }, (_, l) => `<option ${l + 1 === ui.botLuck[i] ? 'selected' : ''}>${l + 1}</option>`).join('')}</select></td></tr>`).join('')}
-        </table>
-        <button class="primary" id="start">Start match</button>
-      </div>
-      <div class="panel col">
-        <h2>1v1 practice tool</h2>
-        <p class="muted">Build both teams on one board, set levels, place statues, choose Champions, fight with a fixed seed.</p>
-        <button id="practice">Open practice tool</button>
+    <div class="title-screen">
+      <div class="logo"><div class="logo-deco">${deco}</div><h1>AUTOCHESS</h1><div class="tag">v0.1 playtest</div></div>
+      ${note ? `<div class="banner">${esc(note)}</div>` : ''}
+      <div class="menu">
+        <div class="card big">
+          <h2>Play a match</h2>
+          <div class="form">
+            <label>Players <select id="seats">${cfg.seats.allowed.map((s) => `<option ${s === ui.seats ? 'selected' : ''}>${s}</option>`).join('')}</select><span class="muted">you + ${n} bots</span></label>
+            <label>Seed <input id="seed" value="${esc(ui.seed)}" size="10"/></label>
+            <label>Roster <select id="roster">
+              <option value="content" ${ui.rosterChoice === 'content' ? 'selected' : ''}>content/roster.json (placeholders while empty)</option>
+              <option value="fixture" ${ui.rosterChoice === 'fixture' ? 'selected' : ''}>Test fixtures (dev check only)</option>
+            </select></label>
+          </div>
+          <details class="bots"><summary>Bot opponents (${n})</summary>
+            <div class="bot-grid">
+            ${Array.from({ length: n }, (_, i) => `<div class="bot-row"><span>Bot ${i + 1}</span>
+              <select data-build="${i}">${builds.map((b) => `<option value="${b.id}" ${b.id === ui.botBuilds[i] ? 'selected' : ''}>${esc(b.label)}</option>`).join('') || '<option>(no builds)</option>'}</select>
+              <label class="luck">Luck <select data-luck="${i}">${Array.from({ length: 10 }, (_, l) => `<option ${l + 1 === ui.botLuck[i] ? 'selected' : ''}>${l + 1}</option>`).join('')}</select></label></div>`).join('')}
+            </div>
+          </details>
+          <button class="btn-primary huge" id="start">Start match</button>
+        </div>
+        <div class="card">
+          <h2>Practice arena</h2>
+          <p class="muted">Build both teams on one board, set levels, place statues, pick Champions and fight with a fixed seed.</p>
+          <button class="btn" id="practice">Open practice arena</button>
+        </div>
       </div>
     </div>`;
   app.querySelector<HTMLSelectElement>('#seats')!.onchange = (e) => {
@@ -245,7 +398,10 @@ function renderSetup(): void {
     ui.match = createMatch({ seed: ui.seed, roster, seats });
     ui.note = note;
     ui.screen = 'match';
-    ui.lastResult = null;
+    ui.fight = null;
+    ui.selected = null;
+    ui.inspect = null;
+    ui.error = '';
     render();
   };
   app.querySelector<HTMLButtonElement>('#practice')!.onclick = () => {
@@ -264,264 +420,346 @@ function act(r: ActionResult): void {
   render();
 }
 
+function hudHtml(m: MatchState, me: PlayerState): string {
+  const next = me.level < m.config.player.maxLevel ? xpForLevel(me.level + 1, m.config) : null;
+  const prev = xpForLevel(me.level, m.config);
+  const xpFrac = next === null ? 1 : Math.max(0, Math.min(1, (me.xp - prev) / Math.max(1, next - prev)));
+  const neutral = m.round <= m.config.rounds.neutralRounds;
+  const hpFrac = Math.max(0, me.hp / m.config.player.startHp);
+  return `<header class="hud">
+    <div class="hud-round"><div class="big">Round ${m.round}</div><div class="small">Stage ${stageOf(m.round, m.config)} · ${neutral ? 'Neutral' : 'PvP'}</div></div>
+    <div class="hud-stat hp" title="Health">${HEART}<div><b>${me.hp}</b><div class="bar"><i style="width:${hpFrac * 100}%"></i></div></div></div>
+    <div class="hud-stat gold" title="Gold">${COIN}<div><b>${me.gold}</b><div class="small">+${projectedInterest(m, me)} interest</div></div></div>
+    <div class="hud-stat lvl" title="Player Level">
+      <div class="lvl-badge">${me.level}</div>
+      <div><div class="small">Level · XP ${me.xp}${next !== null ? ` / ${next}` : ' (max)'}</div><div class="bar xp"><i style="width:${xpFrac * 100}%"></i></div></div>
+    </div>
+    <div class="hud-stat units" title="Fielded units / allowed"><div class="small">Units</div><b>${fielded(me).length}<span class="muted"> / ${me.level}</span></b></div>
+    <div class="hud-spacer"></div>
+    <button id="quit" class="btn ghost">Quit</button>
+  </header>`;
+}
+
+function playersHtml(m: MatchState): string {
+  const sl = m.shortlists[0];
+  const order = [...m.players].sort((a, b) => Number(b.alive) - Number(a.alive) || b.hp - a.hp || (a.placement ?? 99) - (b.placement ?? 99));
+  return order
+    .map((p) => {
+      const maybe = sl?.candidates.includes(p.idx);
+      const build = p.kind === 'bot' ? m.roster.builds.find((b) => b.id === p.buildId)?.label : null;
+      return `<div class="pcard ${p.idx === 0 ? 'me' : ''} ${p.alive ? '' : 'out'} ${ui.inspect === p.idx ? 'insp' : ''}" ${p.alive && p.idx !== 0 ? `data-inspect="${p.idx}"` : ''} title="${p.idx !== 0 && p.alive ? 'Click to view their board' : ''}">
+        <div class="pc-top"><span class="pc-name">${p.idx === 0 ? 'You' : esc(p.name)}</span><span class="pc-lvl">Lv ${p.level}</span></div>
+        <div class="bar hp"><i style="width:${Math.max(0, (p.hp / m.config.player.startHp) * 100)}%"></i><span>${p.alive ? p.hp : `#${p.placement}`}</span></div>
+        <div class="pc-tags">${maybe ? `<span class="tag-opp">⚔ possible opponent${sl!.ghost ? ' (copy)' : ''}</span>` : ''}${build ? `<span class="muted">${esc(build)} · luck ${p.luck}</span>` : ''}</div>
+      </div>`;
+    })
+    .join('');
+}
+
+function poolsHtml(m: MatchState): string {
+  const max = m.config.pool.copiesPerElement;
+  return `<div class="pools">${ELEMENTS.map(
+    (e) => `<div class="pool" title="${e}: ${m.pool[e]} of ${max} copies left">${elementDot(e, 12)}<span>${e}</span><div class="bar thin"><i style="width:${(m.pool[e] / max) * 100}%;background:${EL_COLOR[e]}"></i></div><b>${m.pool[e]}</b></div>`,
+  ).join('')}</div>`;
+}
+
+function shopHtml(m: MatchState, me: PlayerState, done: boolean): string {
+  const can = me.alive && !done;
+  const owned = new Set(me.units.map((u) => u.key));
+  const offers = me.offers
+    .map((o, i) => {
+      const classes = CLASSES.map((c) => {
+        const key = pairingKey(o.element, c);
+        const price = priceFor(me, key, m.config);
+        const own = owned.has(key);
+        return `<button class="cls-btn ${own ? 'owned' : ''} ${price > me.gold ? 'poor' : ''}" data-buy="${i}:${c}" ${o.used || !can ? 'disabled' : ''} title="${o.element} ${c}${own ? ' (upgrade)' : ''} · ${price} gold">
+          ${classIcon(c, 18)}<span>${price}${own ? '↑' : ''}</span></button>`;
+      }).join('');
+      return `<div class="offer ${o.used ? 'used' : ''}" style="--ec:${EL_COLOR[o.element]}">
+        <div class="offer-head">${elementDot(o.element, 16)}<b>${o.element}</b><span class="muted">${m.pool[o.element]} left</span></div>
+        <div class="offer-classes">${classes}</div>
+        ${o.used ? '<div class="sold">SOLD</div>' : ''}
+      </div>`;
+    })
+    .join('');
+  return `<div class="shop">
+    <div class="shop-side">
+      <button id="xp" class="btn shop-btn" ${!can ? 'disabled' : ''}><b>Level up</b><span>${COIN}${m.config.economy.xpPurchaseCost} · buy XP</span></button>
+      <button id="refresh" class="btn shop-btn" ${!can ? 'disabled' : ''}><b>↻ Refresh</b><span>${COIN}${m.config.economy.refreshCost}</span></button>
+    </div>
+    <div class="offers">${offers || '<span class="muted">No offers</span>'}</div>
+    <button class="btn-primary ready" id="ready" ${done ? 'disabled' : ''}>${me.alive ? 'READY' : 'NEXT ROUND'}<span>${me.alive ? 'lock in & fight' : 'spectating'}</span></button>
+    <div class="sell-zone" data-sell="1">Drop here to sell</div>
+  </div>`;
+}
+
 function renderMatch(): void {
   const m = ui.match!;
   const me = m.players[0];
-  const traits = playerTraits(m, me);
-  const statues = statueCount(traits, m.config);
-  const nextXp = me.level < m.config.player.maxLevel ? xpForLevel(me.level + 1, m.config) : null;
-  const champs = championCandidates(m, me);
-  const short_ = m.shortlists[0];
-  const inspectP = ui.inspect !== null ? m.players[ui.inspect] : null;
-
-  // Board entities.
-  const ents: BoardEnt[] = [];
-  let boardOwner = inspectP ?? me;
-  for (const u of fielded(boardOwner)) {
-    const { element } = parsePairingKey(u.key);
-    ents.push({ hex: u.hex!, label: short(u.key), sub: `L${u.level}`, color: EL_COLOR[element], team: 0, selected: u.uid === ui.selected });
-  }
-  const tStatues = boardOwner === me ? me.statues.slice(0, statues) : [];
-  tStatues.forEach((h) => h && ents.push({ hex: h, label: 'St', color: '#6b5236', team: 0, statue: true }));
-
-  // Replay of the last fight overlays the board.
-  let replayHtml = '';
-  let svg: string;
-  if (ui.lastResult && !inspectP) {
-    const lr = ui.lastResult;
-    const rec = m.history[m.history.length - 1]?.fights.find((f) => f.player === 0);
-    const frame = lr.result.frames[Math.min(lr.frame, lr.result.frames.length - 1)];
-    svg = boardSvg(frameEnts(frame, rec!.teams, rec!.side), { clickable: 'none' });
-    replayHtml = combatPanel(lr.result, frame, rec!.side);
-  } else svg = boardSvg(ents, { clickable: inspectP ? 'none' : 'home' });
-
-  const benchHtml = Array.from({ length: m.config.player.benchSlots }, (_, i) => {
-    const u = me.units.find((x) => x.bench === i);
-    if (!u) return `<div class="slot" data-bench="${i}"></div>`;
-    const { element } = parsePairingKey(u.key);
-    return `<div class="slot filled" data-bench="${i}" style="background:${EL_COLOR[element]}33;${u.uid === ui.selected ? 'outline:2px solid #ffd54a' : ''}">${short(u.key)}<br>L${u.level}</div>`;
-  }).join('');
-
-  const offersHtml = me.offers
-    .map((o, i) => {
-      const prices = CLASSES.map((c) => `${c}: ${priceFor(me, pairingKey(o.element, c), m.config)}g`).join('<br>');
-      return `<button class="offer ${ui.pickingOffer === i ? 'sel' : ''}" data-offer="${i}" ${o.used || !me.alive ? 'disabled' : ''} style="border-left:6px solid ${EL_COLOR[o.element]}">
-        ${o.element}<br><span class="muted">${m.pool[o.element]} left</span><span class="prices">${prices}</span></button>`;
-    })
-    .join('');
-  const classPicker =
-    ui.pickingOffer !== null
-      ? `<div class="bar">Choose class for ${me.offers[ui.pickingOffer].element}:
-        ${CLASSES.map((c) => {
-          const key = pairingKey(me.offers[ui.pickingOffer!].element, c);
-          return `<button data-cls="${c}">${c} (${priceFor(me, key, m.config)}g)</button>`;
-        }).join('')}
-        <button data-cls="cancel">Cancel</button></div>`
-      : '';
-
-  const players = m.players
-    .map((p) => {
-      const sl = short_?.candidates.includes(p.idx);
-      return `<tr><td>${p.idx === 0 ? '<b>You</b>' : esc(p.name)}</td><td>${p.alive ? p.hp : `out (#${p.placement})`}</td><td>${p.level}</td>
-        <td>${p.kind === 'bot' ? `${esc(m.roster.builds.find((b) => b.id === p.buildId)?.label ?? '-')} · luck ${p.luck}` : ''}</td>
-        <td>${sl ? `⚠ possible${short_!.ghost ? ' (copy)' : ''}` : ''}</td>
-        <td>${p.alive && p.idx !== 0 ? `<button data-inspect="${p.idx}">${ui.inspect === p.idx ? 'close' : 'inspect'}</button>` : ''}</td></tr>`;
-    })
-    .join('');
-
-  const lastLog = m.history[m.history.length - 1];
   const done = m.phase === 'done';
-  app.innerHTML = `
-    ${ui.note ? `<div class="banner">${esc(ui.note)}</div>` : ''}
-    <div class="panel bar">
-      <span class="stat">Round <b>${m.round}</b> (stage ${stageOf(m.round, m.config)}) ${m.round <= m.config.rounds.neutralRounds ? '· neutral' : '· PvP'}</span>
-      <span class="stat">HP <b>${me.hp}</b></span>
-      <span class="stat">Gold <b>${me.gold}</b> (+${projectedInterest(m, me)} interest)</span>
-      <span class="stat">Level <b>${me.level}</b> · XP ${me.xp}${nextXp !== null ? `/${nextXp}` : ''}</span>
-      <span class="stat">Fielded <b>${fielded(me).length}/${me.level}</b></span>
-      <button id="xp" ${!me.alive || done ? 'disabled' : ''}>Buy XP (${m.config.economy.xpPurchaseCost}g)</button>
-      <button id="refresh" ${!me.alive || done ? 'disabled' : ''}>Refresh (${m.config.economy.refreshCost}g)</button>
-      <button class="primary" id="ready" ${done ? 'disabled' : ''}>${me.alive ? 'Ready' : 'Next round (spectating)'}</button>
-      <button id="quit">Quit</button>
-    </div>
-    <div class="err">${esc(ui.error)}${done ? ` Match over: ${m.winner !== null ? esc(m.players[m.winner].name) : 'nobody'} wins.` : ''}</div>
-    <div class="row">
-      <div class="col">
-        <div class="panel"><h2>Shop</h2><div class="offers">${offersHtml || '<span class="muted">No offers</span>'}</div>${classPicker}</div>
-        <div class="panel">
-          <h2>${inspectP ? `Inspecting ${esc(inspectP.name)}` : ui.lastResult ? 'Last fight replay' : 'Your board'}</h2>
-          ${svg}
-          ${!inspectP && !ui.lastResult ? `<h2>Bench</h2><div class="bench">${benchHtml}</div>
-          <div class="bar" style="margin-top:6px">
-            <button id="sell" class="danger" ${ui.selected ? '' : 'disabled'}>Sell selected</button>
-            ${Array.from({ length: statues }, (_, i) => `<button data-statue="${i}" class="${ui.statueMode === i ? 'sel' : ''}">Place statue ${i + 1}</button>`).join('')}
-            <span class="muted">Click a unit, then a tile or bench slot to move it.</span>
-          </div>` : ''}
-          ${ui.lastResult ? '<button id="closeReplay">Back to preparation</button>' : ''}
-          ${replayHtml}
-        </div>
-      </div>
-      <div class="col" style="flex:1;min-width:380px;max-width:760px">
-        <div class="panel traits"><h2>Traits${inspectP ? ` (${esc(inspectP.name)})` : ''}</h2>${traitsHtml(inspectP ? playerTraits(m, inspectP) : traits)}</div>
-        <div class="panel"><h2>Champion</h2>
-          <div>${champs.length ? `Active candidate: ${champs.map((c) => `${short(c.key)} L${c.level}`).join(' / ')}${champs.length > 1 ? ' (tie: seeded pick)' : ''}` : '<span class="muted">No Champion fielded</span>'}</div>
-          <div class="muted" style="font-size:12px">${ELEMENTS.map((e) => `${e}: ${m.champions[e]}`).join(' · ')}</div></div>
-        <div class="panel"><h2>Element pools</h2><div class="pools">${ELEMENTS.map((e) => `<span style="color:${EL_COLOR[e]}">${e}</span><span>${m.pool[e]}</span>`).join('')}</div></div>
-        <div class="panel"><h2>Players</h2><table><tr><th></th><th>HP</th><th>Lvl</th><th>Build</th><th>Next opp.</th><th></th></tr>${players}</table></div>
-      </div>
-    </div>
-    ${lastLog ? roundLogHtml(m, lastLog) : ''}`;
-  wireMatch();
-}
-
-function frameEnts(frame: Frame, teams: [CombatTeamInput, CombatTeamInput], side: 0 | 1): BoardEnt[] {
-  // Show the human's side at the bottom.
-  const flip = side === 1;
-  const keys: (PairingKey | 'Statue')[] = [];
-  const levels: number[] = [];
-  for (const t of [0, 1] as const) {
-    for (const u of teams[t].units) {
-      keys.push(u.key);
-      levels.push(u.level);
-    }
-    const nStat = frame.entities.filter((e) => e.team === t && e.statue).length;
-    for (let i = 0; i < nStat; i++) {
-      keys.push('Statue');
-      levels.push(0);
-    }
+  const inspectP = ui.inspect !== null ? m.players[ui.inspect] : null;
+  const viewP = inspectP ?? me;
+  const traits = playerTraits(m, viewP);
+  const statues = statueCount(playerTraits(m, me), m.config);
+  const champs = championCandidates(m, viewP);
+  const champUids = new Set(champs.map((c) => c.uid));
+  const lastLog = m.history[m.history.length - 1];
+  const fighting = !!ui.fight && !inspectP;
+  if (ui.fight && (!replay || replay.res !== ui.fight.result)) {
+    const { rec, result } = ui.fight;
+    startReplay(result, rec.side === 1, matchMeters(result, rec.side), () => outcomeHtml(result, rec.side));
   }
-  return frame.entities.map((e, i) => {
-    const key = keys[i];
-    const hex = flip ? rotate(e.hex) : e.hex;
-    const team = (flip ? 1 - e.team : e.team) as 0 | 1;
-    if (e.statue || key === 'Statue') return { hex, label: 'St', color: '#6b5236', team, statue: true, hp: e.hp / e.maxHp, dead: !e.alive };
-    const { element } = parsePairingKey(key);
-    return {
-      hex,
-      label: short(key),
-      sub: `L${levels[i]}`,
-      color: EL_COLOR[element],
-      team,
-      hp: e.hp / e.maxHp,
-      shield: e.shield / e.maxHp,
-      dead: !e.alive,
-      flags: `${e.stunned ? '✶' : ''}${e.chilled ? '❄' : ''}${e.casting ? '…' : ''}`,
-    };
-  });
+
+  // ---- board
+  let boardHtml = '';
+  let boardTitle = '';
+  if (fighting) {
+    boardTitle = `Round ${ui.fight!.rec.round} · You vs ${esc(opponentLabel(m, ui.fight!.rec.opponent))}`;
+  } else {
+    const tokens: BoardToken[] = [];
+    for (const u of fielded(viewP)) {
+      const { element, cls } = parsePairingKey(u.key);
+      tokens.push({
+        hex: u.hex!,
+        team: 0,
+        element,
+        cls,
+        level: u.level,
+        champion: champUids.has(u.uid),
+        selected: u.uid === ui.selected,
+        drag: inspectP || done ? undefined : `u:${u.uid}`,
+        title: `${unitName(u.key)} · Lv ${u.level}${champUids.has(u.uid) ? ' · Champion' : ''}`,
+      });
+    }
+    if (!inspectP)
+      me.statues.slice(0, statues).forEach((h, i) => h && tokens.push({ hex: h, team: 0, statue: true, drag: done ? undefined : `s:${i}`, title: 'Earth Statue' }));
+    const placing = !inspectP && (ui.selected !== null || ui.statueMode !== null);
+    boardHtml = boardSvg(tokens, {
+      clickable: inspectP || done ? 'none' : 'home',
+      dimAway: true,
+      topLabel: 'ENEMY SIDE',
+      bottomLabel: inspectP ? `${esc(inspectP.name.toUpperCase())}'S BOARD` : 'YOUR SIDE',
+      cls: placing ? 'placing' : '',
+    });
+    boardTitle = inspectP ? `Viewing ${esc(inspectP.name)} <button class="chip" id="close-insp">Back to my board</button>` : 'Preparation';
+  }
+
+  // ---- under the board: bench + shop, or replay controls
+  let dock = '';
+  if (fighting) {
+    dock = `<div class="panel">${replayControls(`<button id="closeReplay" class="btn-primary">Continue ▸</button>`)}</div>
+      ${fightSummaryHtml(ui.fight!.rec)}`;
+  } else if (!inspectP) {
+    const bench = Array.from({ length: m.config.player.benchSlots }, (_, i) => {
+      const u = me.units.find((x) => x.bench === i);
+      if (!u) return `<div class="slot" data-bench="${i}"></div>`;
+      const { element, cls } = parsePairingKey(u.key);
+      return `<div class="slot filled ${u.uid === ui.selected ? 'sel' : ''}" data-bench="${i}" data-drag="u:${u.uid}" title="${unitName(u.key)} · Lv ${u.level}">${miniToken({ team: 0, element, cls, level: u.level, selected: u.uid === ui.selected }, 54)}</div>`;
+    }).join('');
+    const sel = ui.selected ? me.units.find((u) => u.uid === ui.selected) : null;
+    const statueTray = Array.from({ length: statues }, (_, i) => {
+      const placed = !!me.statues[i];
+      return `<button class="chip statue-chip ${ui.statueMode === i ? 'sel' : ''}" data-statue="${i}" ${placed ? `data-drag="s:${i}"` : ''}>${miniToken({ team: 0, statue: true }, 26)} Statue ${i + 1}${placed ? '' : ' · place'}</button>`;
+    }).join('');
+    const hint = sel
+      ? `<b>${unitName(sel.key)} Lv ${sel.level}</b> selected: click a tile or bench slot to move it. <button class="chip danger" id="sell">Sell for ${totalUnitCost(sel.level)}g</button>`
+      : ui.statueMode !== null
+        ? 'Click a tile in your half to place the Earth Statue.'
+        : 'Drag units between the board and bench. Drag onto the shop to sell.';
+    dock = `<div class="bench-wrap">
+        <div class="bench-head"><span class="label">Bench</span><span class="hint">${hint}</span><span class="statues">${statueTray}</span></div>
+        <div class="bench">${bench}</div>
+      </div>
+      ${shopHtml(m, me, done)}`;
+  }
+
+  // ---- right column
+  const champHtml = champs.length
+    ? champs
+        .map((c) => {
+          const { element, cls } = parsePairingKey(c.key);
+          return `<div class="champ">${miniToken({ team: 0, element, cls, level: c.level, champion: true }, 44)}<div><b>${unitName(c.key)}</b><div class="muted">Lv ${c.level}${champs.length > 1 ? ' · tie, seeded pick' : ''}</div></div></div>`;
+        })
+        .join('')
+    : '<div class="empty">No Champion fielded</div>';
+  const champRolls = `<div class="rolls">${ELEMENTS.map((e) => `<span title="${e} Champion class">${elementDot(e, 10)}${classIcon(m.champions[e], 12)}</span>`).join('')}</div>`;
+  const mine = lastLog?.fights.find((f) => f.player === 0);
+
+  app.innerHTML = `
+    <div class="game">
+      ${hudHtml(m, me)}
+      ${ui.note ? `<div class="banner slim">${esc(ui.note)}</div>` : ''}
+      ${toastHtml(ui.error)}
+      ${done ? `<div class="banner win">Match over: <b>${m.winner !== null ? esc(m.players[m.winner].name) : 'nobody'}</b> wins.${me.placement ? ` You placed #${me.placement}.` : ''} <button class="chip" id="quit2">Back to menu</button></div>` : ''}
+      <main class="arena">
+        <aside class="side left">
+          <div class="panel"><h3>Players</h3><div class="players">${playersHtml(m)}</div></div>
+          ${mine && !fighting ? `<div class="panel last"><h3>Last fight</h3><div class="muted">${esc(mine.summary)}</div><button class="chip" id="rewatch">Watch replay</button></div>` : ''}
+        </aside>
+        <section class="center">
+          <div class="board-frame">
+            <div class="board-title">${boardTitle}</div>
+            <div id="board-host">${boardHtml}</div>
+            <div id="rp-outcome"></div>
+          </div>
+          ${dock}
+        </section>
+        <aside class="side right">
+          <div class="panel"><h3>${fighting ? 'Combat meters' : `Traits${inspectP ? ` · ${esc(inspectP.name)}` : ''}`}</h3><div id="meters-host" class="traits">${fighting ? '' : traitsHtml(traits)}</div></div>
+          <div class="panel"><h3>Champion</h3>${champHtml}<div class="small muted" style="margin-top:6px">Champion class per element</div>${champRolls}</div>
+          <div class="panel"><h3>Element pools</h3>${poolsHtml(m)}</div>
+        </aside>
+      </main>
+      ${lastLog ? roundLogHtml(lastLog) : ''}
+    </div>`;
+  wireMatch();
+  if (fighting) wireReplayControls();
 }
 
-function combatPanel(res: CombatResult, frame: Frame, side: 0 | 1): string {
-  const me = side;
-  const them = (1 - side) as 0 | 1;
-  const outcome = res.winner === null ? `Draw (${res.reason})` : res.winner === me ? 'Victory' : 'Defeat';
-  return `
-    <div class="bar"><b>${outcome}</b> · ${(res.durationMs / 1000).toFixed(2)}s · survivors ${res.survivors[me]} vs ${res.survivors[them]} · t=${(frame.t / 1000).toFixed(1)}s
-      <button id="replay">Replay</button></div>
-    <div class="row"><div class="traits"><h2>Your meters</h2>${traitsHtml(res.traits[me], frame.meters[me])}</div>
-    <div class="traits"><h2>Enemy meters</h2>${traitsHtml(res.traits[them], frame.meters[them])}</div></div>
-    <div class="log">${res.log.map((l) => `[${(l.t / 1000).toFixed(2)}] ${esc(l.text)}`).join('<br>')}</div>`;
+function fightSummaryHtml(rec: FightRecord): string {
+  return `<div class="panel fight-sum"><b>${esc(rec.summary)}</b></div>`;
 }
 
-function roundLogHtml(m: MatchState, log: MatchState['history'][0]): string {
+function roundLogHtml(log: MatchState['history'][0]): string {
   const rows = log.players
     .map(
-      (p) => `<tr><td>${esc(p.name)}</td><td>${p.build ? esc(p.build) : ''}${p.luck ? ` / L${p.luck}` : ''}</td><td>${p.income}+${p.interestPaid}</td>
+      (p) => `<tr><td><b>${esc(p.name)}</b></td><td>${p.build ? esc(p.build) : ''}${p.luck ? ` / L${p.luck}` : ''}</td><td>${p.income}+${p.interestPaid}</td>
       <td>${p.spent.units}/${p.spent.xp}/${p.spent.refresh}</td><td>${p.level}</td><td>${esc(p.board.join(', '))}</td><td>${esc(p.activeTraits.join(', '))}</td>
-      <td>${esc(p.champion ?? '-')}</td><td>${esc(p.opponent)}</td><td>${(p.combatMs / 1000).toFixed(1)}s</td><td>${p.enemySurvivors}</td><td>-${p.damageTaken} → ${p.hpAfter}</td></tr>`,
+      <td>${esc(p.champion ?? '-')}</td><td>${esc(p.opponent)}</td><td>${(p.combatMs / 1000).toFixed(1)}s</td><td>${p.enemySurvivors}</td><td class="${p.damageTaken ? 'neg' : ''}">-${p.damageTaken} → ${p.hpAfter}</td></tr>`,
     )
     .join('');
-  const mine = log.fights.find((f) => f.player === 0);
-  return `<div class="panel"><h2>Round ${log.round} results</h2>
-    ${mine ? `<p><b>${esc(mine.summary)}</b></p>` : ''}
-    <table><tr><th>Player</th><th>Build/Luck</th><th>Income+Int</th><th>Spent u/xp/rr</th><th>Lvl</th><th>Board</th><th>Traits</th><th>Champion</th><th>Opponent</th><th>Length</th><th>Enemy surv.</th><th>Damage</th></tr>${rows}</table>
-    <details><summary>Bot purchases, pools at lock</summary>
-      <div class="log">${log.players.filter((p) => p.botPurchases).map((p) => `${esc(p.name)}: ${esc(p.botPurchases!.join('; ') || 'none')}`).join('<br>')}<br><br>
-      ${ELEMENTS.map((e) => `${e} ${log.poolsAtLock[e]}`).join(' · ')}</div></details></div>`;
-  void m;
+  return `<details class="panel results" ${ui.showLog ? 'open' : ''}><summary>Round ${log.round} scoreboard and logs</summary>
+    <div class="table-wrap"><table><tr><th>Player</th><th>Build/Luck</th><th>Income+Int</th><th>Spent u/xp/rr</th><th>Lvl</th><th>Board</th><th>Traits</th><th>Champion</th><th>Opponent</th><th>Length</th><th>Enemy surv.</th><th>Damage</th></tr>${rows}</table></div>
+    <div class="log">${log.players.filter((p) => p.botPurchases).map((p) => `${esc(p.name)}: ${esc(p.botPurchases!.join('; ') || 'none')}`).join('<br>')}<br><br>
+      Pools at lock: ${ELEMENTS.map((e) => `${e} ${log.poolsAtLock[e]}`).join(' · ')}</div></details>`;
 }
 
-function playReplay(res: CombatResult): void {
-  window.clearInterval(ui.timer);
-  ui.lastResult!.frame = 0;
-  ui.timer = window.setInterval(() => {
-    if (!ui.lastResult || ui.lastResult.result !== res) return window.clearInterval(ui.timer);
-    ui.lastResult.frame += 1;
-    if (ui.lastResult.frame >= res.frames.length - 1) window.clearInterval(ui.timer);
-    render();
-  }, 50);
+function matchMeters(res: CombatResult, side: 0 | 1) {
+  const them = (1 - side) as 0 | 1;
+  return (frame: Frame) =>
+    `<div class="meter-group"><div class="mg-head you">You</div>${traitsHtml(res.traits[side], frame.meters[side])}</div>
+     <div class="meter-group"><div class="mg-head them">Enemy</div>${traitsHtml(res.traits[them], frame.meters[them])}</div>
+     <details class="combat-log"><summary>Combat log (${res.log.length})</summary><div class="log">${res.log.map((l) => `[${(l.t / 1000).toFixed(2)}] ${esc(l.text)}`).join('<br>') || 'Nothing happened.'}</div></details>`;
+}
+
+function outcomeHtml(res: CombatResult, mySide: 0 | 1 | null, labels?: [string, string]): string {
+  let title: string;
+  let cls: string;
+  if (res.winner === null) {
+    title = 'DRAW';
+    cls = 'draw';
+  } else if (mySide === null) {
+    title = `${labels![res.winner]} WINS`;
+    cls = res.winner === 0 ? 'win' : 'loss';
+  } else {
+    title = res.winner === mySide ? 'VICTORY' : 'DEFEAT';
+    cls = res.winner === mySide ? 'win' : 'loss';
+  }
+  const why = res.reason === 'timeout' ? 'Time ran out' : res.reason === 'mutualWipe' ? 'Both teams fell' : 'Team wiped';
+  const s = mySide ?? 0;
+  return `<div class="outcome ${cls}"><div class="o-title">${title}</div><div class="o-sub">${why} · ${(res.durationMs / 1000).toFixed(1)}s · survivors ${res.survivors[s]} vs ${res.survivors[(1 - s) as 0 | 1]}</div></div>`;
+}
+
+function showFight(rec: FightRecord): void {
+  const m = ui.match!;
+  const result = replayFight(m, rec, true);
+  ui.fight = { rec, result };
+  ui.inspect = null;
+  render();
 }
 
 function wireMatch(): void {
   const m = ui.match!;
-  const q = <T extends Element_ = HTMLElement>(sel: string) => app.querySelector<T>(sel);
-  type Element_ = HTMLElement;
-  q('#quit')!.onclick = () => {
-    window.clearInterval(ui.timer);
+  const me = m.players[0];
+  const q = (sel: string) => app.querySelector<HTMLElement>(sel);
+  const quit = () => {
+    stopReplay();
     ui.screen = 'setup';
     render();
   };
-  q('#xp')!.onclick = () => act(buyXp(m, 0));
-  q('#refresh')!.onclick = () => act(refreshShop(m, 0));
-  q('#ready')!.onclick = () => {
-    ui.selected = null;
-    ui.pickingOffer = null;
-    ui.statueMode = null;
-    ui.inspect = null;
-    ui.error = '';
-    const alive = m.players[0].alive;
-    const log = resolveRound(m);
-    const mine = log.fights.find((f) => f.player === 0);
-    if (mine && alive) {
-      const result = replayFight(m, mine, true);
-      ui.lastResult = { fightIdx: 0, result, frame: 0 };
-      playReplay(result);
-    } else ui.lastResult = null;
-    render();
-  };
-  q('#closeReplay') && (q('#closeReplay')!.onclick = () => {
-    window.clearInterval(ui.timer);
-    ui.lastResult = null;
-    render();
-  });
-  q('#replay') && (q('#replay')!.onclick = () => playReplay(ui.lastResult!.result));
-  q('#sell') && (q('#sell')!.onclick = () => {
-    const r = sellUnit(m, 0, ui.selected!);
-    ui.selected = null;
-    act(r);
-  });
-  app.querySelectorAll<HTMLElement>('[data-offer]').forEach((b) => (b.onclick = () => {
-    ui.pickingOffer = Number(b.dataset.offer);
-    render();
-  }));
-  app.querySelectorAll<HTMLElement>('[data-cls]').forEach((b) => (b.onclick = () => {
-    const c = b.dataset.cls!;
-    const offer = ui.pickingOffer!;
-    ui.pickingOffer = null;
-    if (c === 'cancel') return render();
-    act(buyFromShop(m, 0, offer, c as UnitClass));
-  }));
-  app.querySelectorAll<HTMLElement>('[data-inspect]').forEach((b) => (b.onclick = () => {
-    const i = Number(b.dataset.inspect);
-    ui.inspect = ui.inspect === i ? null : i;
-    ui.lastResult = null;
-    render();
-  }));
-  app.querySelectorAll<HTMLElement>('[data-statue]').forEach((b) => (b.onclick = () => {
-    ui.statueMode = Number(b.dataset.statue);
-    ui.selected = null;
-    render();
-  }));
-  app.querySelectorAll<HTMLElement>('[data-bench]').forEach((el) => (el.onclick = () => {
-    const slot = Number(el.dataset.bench);
-    const u = m.players[0].units.find((x) => x.bench === slot);
-    if (ui.selected) {
-      const r = moveUnit(m, 0, ui.selected, { bench: slot });
+  q('#quit')!.onclick = quit;
+  q('#quit2') && (q('#quit2')!.onclick = quit);
+  q('#xp') && (q('#xp')!.onclick = () => act(buyXp(m, 0)));
+  q('#refresh') && (q('#refresh')!.onclick = () => act(refreshShop(m, 0)));
+  q('#ready') &&
+    (q('#ready')!.onclick = () => {
       ui.selected = null;
-      return act(r);
-    }
-    ui.selected = u?.uid ?? null;
-    render();
-  }));
+      ui.statueMode = null;
+      ui.inspect = null;
+      ui.error = '';
+      const alive = me.alive;
+      const log = resolveRound(m);
+      const mine = log.fights.find((f) => f.player === 0);
+      if (mine && alive) showFight(mine);
+      else {
+        ui.fight = null;
+        render();
+      }
+    });
+  q('#closeReplay') &&
+    (q('#closeReplay')!.onclick = () => {
+      stopReplay();
+      ui.fight = null;
+      render();
+    });
+  q('#rewatch') &&
+    (q('#rewatch')!.onclick = () => {
+      const mine = m.history[m.history.length - 1]?.fights.find((f) => f.player === 0);
+      if (mine) showFight(mine);
+    });
+  q('#close-insp') &&
+    (q('#close-insp')!.onclick = () => {
+      ui.inspect = null;
+      render();
+    });
+  q('#sell') &&
+    (q('#sell')!.onclick = () => {
+      const r = sellUnit(m, 0, ui.selected!);
+      ui.selected = null;
+      act(r);
+    });
+  const details = app.querySelector<HTMLDetailsElement>('details.results');
+  if (details) details.ontoggle = () => (ui.showLog = details.open);
+  app.querySelectorAll<HTMLElement>('[data-buy]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const [i, c] = b.dataset.buy!.split(':');
+        act(buyFromShop(m, 0, Number(i), c as UnitClass));
+      }),
+  );
+  app.querySelectorAll<HTMLElement>('[data-inspect]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const i = Number(b.dataset.inspect);
+        stopReplay();
+        ui.fight = null;
+        ui.inspect = ui.inspect === i ? null : i;
+        ui.selected = null;
+        render();
+      }),
+  );
+  app.querySelectorAll<HTMLElement>('[data-statue]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const i = Number(b.dataset.statue);
+        ui.statueMode = ui.statueMode === i ? null : i;
+        ui.selected = null;
+        render();
+      }),
+  );
+  if (ui.fight || ui.inspect !== null) return;
+
+  // Click-to-move: empty bench slots and tiles.
+  const unitAtHex = (hex: Hex) => me.units.find((x) => x.hex && x.hex.col === hex.col && x.hex.row === hex.row);
+  app.querySelectorAll<HTMLElement>('.slot:not(.filled)').forEach(
+    (el) =>
+      (el.onclick = () => {
+        if (!ui.selected) return;
+        const r = moveUnit(m, 0, ui.selected, { bench: Number(el.dataset.bench) });
+        ui.selected = null;
+        act(r);
+      }),
+  );
   app.querySelectorAll<SVGElement>('[data-col]').forEach((el) =>
     el.addEventListener('click', () => {
       const hex = { col: Number(el.dataset.col), row: Number(el.dataset.row) };
@@ -530,21 +768,61 @@ function wireMatch(): void {
         ui.statueMode = null;
         return act(r);
       }
-      const u = m.players[0].units.find((x) => x.hex && x.hex.col === hex.col && x.hex.row === hex.row);
       if (ui.selected) {
         const r = moveUnit(m, 0, ui.selected, { hex });
         ui.selected = null;
         return act(r);
       }
-      ui.selected = u?.uid ?? null;
+      ui.selected = unitAtHex(hex)?.uid ?? null;
       render();
     }),
   );
-  void activePlayers;
-  void opponentLabel;
+
+  // Drag and drop (and click on a token to select / swap).
+  dragHandlers = {
+    ghost(p) {
+      if (p.startsWith('s:')) return miniToken({ team: 0, statue: true }, 64);
+      const u = me.units.find((x) => x.uid === p.slice(2));
+      if (!u) return '';
+      const { element, cls } = parsePairingKey(u.key);
+      return miniToken({ team: 0, element, cls, level: u.level }, 64);
+    },
+    click(p) {
+      if (p.startsWith('s:')) {
+        ui.statueMode = Number(p.slice(2));
+        ui.selected = null;
+        return render();
+      }
+      const uid = p.slice(2);
+      if (ui.selected && ui.selected !== uid) {
+        const other = me.units.find((x) => x.uid === uid)!;
+        const r = moveUnit(m, 0, ui.selected, other.hex ? { hex: other.hex } : { bench: other.bench! });
+        ui.selected = null;
+        return act(r);
+      }
+      ui.selected = ui.selected === uid ? null : uid;
+      ui.statueMode = null;
+      render();
+    },
+    drop(p, target) {
+      ui.selected = null;
+      ui.statueMode = null;
+      if (!target) return render();
+      const t = target;
+      if (p.startsWith('s:')) {
+        if (t.dataset.col === undefined) return render();
+        return act(placeStatue(m, 0, Number(p.slice(2)), { col: Number(t.dataset.col), row: Number(t.dataset.row) }));
+      }
+      const uid = p.slice(2);
+      if (t.dataset.sell) return act(sellUnit(m, 0, uid));
+      if (t.dataset.bench !== undefined) return act(moveUnit(m, 0, uid, { bench: Number(t.dataset.bench) }));
+      if (t.dataset.col !== undefined) return act(moveUnit(m, 0, uid, { hex: { col: Number(t.dataset.col), row: Number(t.dataset.row) } }));
+      render();
+    },
+  };
 }
 
-// ------------------------------------------------------------------ practice tool
+// ------------------------------------------------------------------ practice arena
 
 const practice = {
   roster: placeholderRoster() as Roster,
@@ -553,7 +831,6 @@ const practice = {
     { name: 'Blue (bottom)', units: [], statues: [] },
     { name: 'Red (top)', units: [], statues: [] },
   ] as [CombatTeamInput, CombatTeamInput],
-  side: 0 as 0 | 1,
   element: 'Fire' as Element,
   cls: 'Tank' as UnitClass,
   level: 1,
@@ -561,104 +838,132 @@ const practice = {
   seed: '1',
   statueMode: false,
   result: null as CombatResult | null,
-  frame: 0,
-  timer: 0,
   error: '',
 };
 
 function renderPractice(): void {
   const P = practice;
-  const ents: BoardEnt[] = [];
-  let svg: string;
-  if (P.result) {
-    const frame = P.result.frames[Math.min(P.frame, P.result.frames.length - 1)];
-    svg = boardSvg(frameEnts(frame, P.teams, 0), { clickable: 'none' });
-  } else {
-    for (const t of [0, 1] as const) {
-      for (const u of P.teams[t].units) {
-        const { element } = parsePairingKey(u.key);
-        ents.push({ hex: t === 0 ? u.hex : rotate(u.hex), label: short(u.key), sub: `L${u.level}`, color: EL_COLOR[element], team: t });
-      }
-      for (const s of P.teams[t].statues ?? []) ents.push({ hex: t === 0 ? s : rotate(s), label: 'St', color: '#6b5236', team: t, statue: true });
-    }
-    svg = boardSvg(ents, { clickable: 'all', highlight: (h) => (P.side === 0 ? h.row >= 5 : h.row < 5) && false });
-  }
   const traits = P.teams.map((t) => computeTraits(t.units, cfg));
-  const frame = P.result ? P.result.frames[Math.min(P.frame, P.result.frames.length - 1)] : null;
+  const fighting = !!P.result;
+  if (P.result && (!replay || replay.res !== P.result)) {
+    const res = P.result;
+    startReplay(res, false, practiceMeters(res), () => outcomeHtml(res, null, ['BLUE', 'RED']));
+  }
+  const tokens: BoardToken[] = teamTokens(P.teams).map((t) => {
+    // Drag payload: team:index (units) or team:s:index (statues), in each team's own coordinates.
+    const team = P.teams[t.team];
+    const home = t.team === 0 ? t.hex : rotate(t.hex);
+    const same = (h: Hex) => h.col === home.col && h.row === home.row;
+    const idx = t.statue ? (team.statues ?? []).findIndex(same) : team.units.findIndex((u) => same(u.hex));
+    return { ...t, drag: `${t.team}:${t.statue ? 's' : 'u'}:${idx}` };
+  });
+  const brush = P.statueMode ? miniToken({ team: 0, statue: true }, 64) : miniToken({ team: 0, element: P.element, cls: P.cls, level: P.level }, 64);
   app.innerHTML = `
-    ${P.note ? `<div class="banner">${esc(P.note)}</div>` : ''}
-    <div class="panel bar">
-      <b>1v1 practice</b>
-      <label>Placing for <select id="side"><option value="0" ${P.side === 0 ? 'selected' : ''}>Blue (bottom)</option><option value="1" ${P.side === 1 ? 'selected' : ''}>Red (top)</option></select></label>
-      <select id="el">${ELEMENTS.map((e) => `<option ${e === P.element ? 'selected' : ''}>${e}</option>`).join('')}</select>
-      <select id="cls">${CLASSES.map((c) => `<option ${c === P.cls ? 'selected' : ''}>${c}</option>`).join('')}</select>
-      <label>Level <select id="lvl">${Array.from({ length: 10 }, (_, i) => `<option ${i + 1 === P.level ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>
-      <button id="stat" class="${P.statueMode ? 'sel' : ''}">Statue mode</button>
-      <label>Seed <input id="pseed" value="${esc(P.seed)}" size="8"/></label>
-      <button class="primary" id="fight">Fight</button>
-      <button id="replay" ${P.result ? '' : 'disabled'}>Replay</button>
-      <button id="edit" ${P.result ? '' : 'disabled'}>Edit setup</button>
-      <button id="reset" class="danger">Reset</button>
-      <button id="back">Back</button>
-    </div>
-    <div class="err">${esc(P.error)}</div>
-    <div class="row">
-      <div class="panel">${svg}<div class="muted">Click a tile in a team's half to place the selected unit (click it again to remove). Statue mode places Earth Statues.</div></div>
-      <div class="col">
-        <div class="panel traits"><h2>Blue traits</h2>${traitsHtml(traits[0], frame?.meters[0])}</div>
-        <div class="panel traits"><h2>Red traits</h2>${traitsHtml(traits[1], frame?.meters[1])}</div>
-        <div class="panel"><h2>Champion rolls</h2><div class="pools">${ELEMENTS.map(
-          (e) => `<span>${e}</span><select data-champ="${e}">${CLASSES.map((c) => `<option ${P.champions[e] === c ? 'selected' : ''}>${c}</option>`).join('')}</select>`,
-        ).join('')}</div></div>
-      </div>
-    </div>
-    ${P.result ? `<div class="panel">${practiceResult(P.result, frame!)}</div>` : ''}`;
+    <div class="game">
+      <header class="hud">
+        <div class="hud-round"><div class="big">Practice arena</div><div class="small">1v1 · seed ${esc(P.seed)}</div></div>
+        <div class="hud-spacer"></div>
+        <button id="back" class="btn ghost">Back to menu</button>
+      </header>
+      ${P.note ? `<div class="banner slim">${esc(P.note)}</div>` : ''}
+      ${toastHtml(P.error)}
+      <main class="arena">
+        <aside class="side left">
+          <div class="panel palette">
+            <h3>Unit brush</h3>
+            <div class="brush">${brush}<div><b>${P.statueMode ? 'Earth Statue' : `${P.element} ${P.cls}`}</b><div class="muted">${P.statueMode ? 'needs Earth tier' : `Level ${P.level}`}</div></div></div>
+            <div class="sub">Element</div>
+            <div class="swatches">${ELEMENTS.map((e) => `<button class="swatch ${e === P.element && !P.statueMode ? 'sel' : ''}" data-el="${e}" title="${e}">${elementDot(e, 14)}<span>${e}</span></button>`).join('')}</div>
+            <div class="sub">Class</div>
+            <div class="classes">${CLASSES.map((c) => `<button class="cls-pick ${c === P.cls && !P.statueMode ? 'sel' : ''}" data-cls="${c}" title="${c}">${classIcon(c, 18)}<span>${c}</span></button>`).join('')}</div>
+            <div class="sub">Level</div>
+            <div class="stepper"><button class="chip" id="lvl-dn">−</button><b>${P.level}</b><button class="chip" id="lvl-up">+</button></div>
+            <button id="stat" class="chip ${P.statueMode ? 'sel' : ''}" style="margin-top:8px">${miniToken({ team: 0, statue: true }, 22)} Statue brush</button>
+            <p class="muted small">Click an empty tile in either half to place. Click a unit to remove it, or drag it to move. Drag it off the board to remove.</p>
+          </div>
+        </aside>
+        <section class="center">
+          <div class="board-frame">
+            <div class="board-title">${fighting ? 'Blue vs Red' : 'Set up both teams'}</div>
+            <div id="board-host">${fighting ? '' : boardSvg(tokens, { clickable: 'all', topLabel: 'RED TEAM', bottomLabel: 'BLUE TEAM' })}</div>
+            <div id="rp-outcome"></div>
+          </div>
+          <div class="panel">${
+            fighting
+              ? replayControls('<button id="edit" class="btn">Edit setup</button>')
+              : `<div class="rp-bar"><label>Seed <input id="pseed" value="${esc(P.seed)}" size="8"/></label><span class="muted">${P.teams[0].units.length} blue · ${P.teams[1].units.length} red</span><span class="hud-spacer"></span><button id="reset" class="btn danger">Clear board</button><button class="btn-primary" id="fight">FIGHT</button></div>`
+          }</div>
+          ${fighting ? practiceResult(P.result!) : ''}
+        </section>
+        <aside class="side right">
+          <div class="panel"><h3>${fighting ? 'Combat meters' : 'Traits'}</h3><div id="meters-host" class="traits">${
+            fighting ? '' : `<div class="meter-group"><div class="mg-head you">Blue</div>${traitsHtml(traits[0])}</div><div class="meter-group"><div class="mg-head them">Red</div>${traitsHtml(traits[1])}</div>`
+          }</div></div>
+          <div class="panel"><h3>Champion class per element</h3><div class="champ-rolls">${ELEMENTS.map(
+            (e) => `<label>${elementDot(e, 12)}<span>${e}</span><select data-champ="${e}">${CLASSES.map((c) => `<option ${P.champions[e] === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>`,
+          ).join('')}</div></div>
+        </aside>
+      </main>
+    </div>`;
   wirePractice();
 }
 
-function practiceResult(res: CombatResult, frame: Frame): string {
-  const w = res.winner === null ? `Draw (${res.reason})` : res.winner === 0 ? 'Blue wins' : 'Red wins';
+function practiceResult(res: CombatResult): string {
   const ents = res.entities
-    .map((e) => `<tr><td>${e.team === 0 ? 'Blue' : 'Red'}</td><td>${esc(e.label)}${e.champion ? ' ★' : ''}</td><td>${e.level}</td><td>${e.alive ? 'alive' : 'dead'}</td><td>${Math.round(e.hp)}/${Math.round(e.maxHp)}</td><td>${Math.round(e.damageDealt)}</td><td>${e.casts}</td></tr>`)
+    .map(
+      (e) =>
+        `<tr class="${e.alive ? '' : 'dead'}"><td><span class="team-dot t${e.team}"></span>${e.team === 0 ? 'Blue' : 'Red'}</td><td>${esc(e.label)}${e.champion ? ' ★' : ''}</td><td>${e.level}</td><td>${e.alive ? 'alive' : 'down'}</td><td>${Math.round(e.hp)}/${Math.round(e.maxHp)}</td><td>${Math.round(e.damageDealt)}</td><td>${e.casts}</td></tr>`,
+    )
     .join('');
-  return `<div class="bar"><b>${w}</b> · ${(res.durationMs / 1000).toFixed(2)}s · survivors ${res.survivors[0]} / ${res.survivors[1]} · t=${(frame.t / 1000).toFixed(1)}s</div>
-    <div class="row"><table><tr><th>Team</th><th>Unit</th><th>Lvl</th><th></th><th>HP</th><th>Dmg</th><th>Casts</th></tr>${ents}</table>
-    <div class="log" style="flex:1;min-width:300px">${res.log.map((l) => `[${(l.t / 1000).toFixed(2)}] ${esc(l.text)}`).join('<br>')}</div></div>`;
+  return `<details class="panel results"><summary>Fight details</summary><div class="table-wrap"><table><tr><th>Team</th><th>Unit</th><th>Lvl</th><th></th><th>HP</th><th>Dmg</th><th>Casts</th></tr>${ents}</table></div></details>`;
+}
+
+function practiceMeters(res: CombatResult) {
+  return (frame: Frame) =>
+    `<div class="meter-group"><div class="mg-head you">Blue</div>${traitsHtml(res.traits[0], frame.meters[0])}</div>
+     <div class="meter-group"><div class="mg-head them">Red</div>${traitsHtml(res.traits[1], frame.meters[1])}</div>
+     <details class="combat-log"><summary>Combat log (${res.log.length})</summary><div class="log">${res.log.map((l) => `[${(l.t / 1000).toFixed(2)}] ${esc(l.text)}`).join('<br>') || 'Nothing happened.'}</div></details>`;
 }
 
 function wirePractice(): void {
   const P = practice;
-  const q = (s: string) => app.querySelector<HTMLElement>(s)!;
-  q('#side').onchange = (e) => (P.side = Number((e.target as HTMLSelectElement).value) as 0 | 1);
-  q('#el').onchange = (e) => (P.element = (e.target as HTMLSelectElement).value as Element);
-  q('#cls').onchange = (e) => (P.cls = (e.target as HTMLSelectElement).value as UnitClass);
-  q('#lvl').onchange = (e) => (P.level = Number((e.target as HTMLSelectElement).value));
-  q('#pseed').onchange = (e) => (P.seed = (e.target as HTMLInputElement).value);
-  q('#stat').onclick = () => {
-    P.statueMode = !P.statueMode;
+  const q = (s: string) => app.querySelector<HTMLElement>(s);
+  const set = (f: () => void) => () => {
+    f();
     render();
   };
-  q('#back').onclick = () => {
-    window.clearInterval(P.timer);
+  q('#back')!.onclick = () => {
+    stopReplay();
+    P.result = null;
     ui.screen = 'setup';
     render();
   };
-  q('#reset').onclick = () => {
-    window.clearInterval(P.timer);
-    P.teams[0].units = [];
-    P.teams[1].units = [];
-    P.teams[0].statues = [];
-    P.teams[1].statues = [];
-    P.result = null;
+  app.querySelectorAll<HTMLElement>('[data-el]').forEach((b) => (b.onclick = set(() => ((P.element = b.dataset.el as Element), (P.statueMode = false)))));
+  app.querySelectorAll<HTMLElement>('[data-cls]').forEach((b) => (b.onclick = set(() => ((P.cls = b.dataset.cls as UnitClass), (P.statueMode = false)))));
+  q('#lvl-dn')!.onclick = set(() => (P.level = Math.max(1, P.level - 1)));
+  q('#lvl-up')!.onclick = set(() => (P.level = Math.min(10, P.level + 1)));
+  q('#stat')!.onclick = set(() => (P.statueMode = !P.statueMode));
+  app.querySelectorAll<HTMLSelectElement>('[data-champ]').forEach((s) => (s.onchange = () => (P.champions[s.dataset.champ as Element] = s.value as UnitClass)));
+
+  if (P.result) {
+    q('#edit')!.onclick = () => {
+      stopReplay();
+      P.result = null;
+      render();
+    };
+    wireReplayControls();
+    return;
+  }
+
+  q('#pseed')!.onchange = (e) => (P.seed = (e.target as HTMLInputElement).value);
+  q('#reset')!.onclick = set(() => {
+    for (const t of P.teams) {
+      t.units = [];
+      t.statues = [];
+    }
     P.error = '';
-    render();
-  };
-  q('#edit').onclick = () => {
-    window.clearInterval(P.timer);
-    P.result = null;
-    render();
-  };
-  const fight = () => {
+  });
+  q('#fight')!.onclick = () => {
     const errs = [...validatePracticeTeam(P.teams[0], { roster: P.roster }), ...validatePracticeTeam(P.teams[1], { roster: P.roster })];
     if (errs.length) {
       P.error = errs.join('; ');
@@ -666,39 +971,28 @@ function wirePractice(): void {
     }
     P.error = '';
     P.result = runPractice({ roster: P.roster, teams: P.teams, champions: P.champions, seed: P.seed });
-    P.frame = 0;
-    window.clearInterval(P.timer);
-    const res = P.result;
-    P.timer = window.setInterval(() => {
-      if (P.result !== res) return window.clearInterval(P.timer);
-      P.frame += 1;
-      if (P.frame >= res.frames.length - 1) window.clearInterval(P.timer);
-      render();
-    }, 50);
     render();
   };
-  q('#fight').onclick = fight;
-  q('#replay').onclick = fight; // same setup + same seed -> identical fight
-  app.querySelectorAll<HTMLSelectElement>('[data-champ]').forEach((s) => (s.onchange = () => (P.champions[s.dataset.champ as Element] = s.value as UnitClass)));
+
+  const toHome = (abs: Hex): { side: 0 | 1; home: Hex } => {
+    const side: 0 | 1 = abs.row >= cfg.board.rows - cfg.board.deployRows ? 0 : 1;
+    return { side, home: side === 0 ? abs : rotate(abs) };
+  };
+  const occupied = (team: CombatTeamInput, h: Hex) => team.units.some((u) => u.hex.col === h.col && u.hex.row === h.row) || (team.statues ?? []).some((s) => s.col === h.col && s.row === h.row);
+
   app.querySelectorAll<SVGElement>('[data-col]').forEach((el) =>
     el.addEventListener('click', () => {
-      const abs = { col: Number(el.dataset.col), row: Number(el.dataset.row) };
-      const side: 0 | 1 = abs.row >= 5 ? 0 : 1;
-      const home = side === 0 ? abs : rotate(abs);
+      const { side, home } = toHome({ col: Number(el.dataset.col), row: Number(el.dataset.row) });
       const team = P.teams[side];
-      const same = (h: Hex) => h.col === home.col && h.row === home.row;
-      const existing = team.units.findIndex((u) => same(u.hex));
-      const st = (team.statues ?? []).findIndex(same);
-      if (existing >= 0) team.units.splice(existing, 1);
-      else if (st >= 0) team.statues!.splice(st, 1);
-      else if (P.statueMode) {
+      if (occupied(team, home)) return;
+      if (P.statueMode) {
         const max = statueCount(computeTraits(team.units, cfg), cfg);
         if ((team.statues ?? []).length >= max) P.error = `Earth tier allows ${max} statue(s) for this team`;
-        else (team.statues ??= []).push(home);
+        else (team.statues ??= []).push(home), (P.error = '');
       } else {
         const key = pairingKey(P.element, P.cls);
-        if (team.units.some((u) => u.key === key)) P.error = `${key} is already on this team`;
-        else if (team.units.length >= cfg.player.maxLevel) P.error = 'Max 10 units per side';
+        if (team.units.some((u) => u.key === key)) P.error = `${unitName(key)} is already on this team`;
+        else if (team.units.length >= cfg.player.maxLevel) P.error = `Max ${cfg.player.maxLevel} units per side`;
         else {
           team.units.push({ key, level: P.level, hex: home });
           P.error = '';
@@ -707,7 +1001,49 @@ function wirePractice(): void {
       render();
     }),
   );
-  void hexDistance;
+
+  const parse = (p: string) => {
+    const [t, kind, i] = p.split(':');
+    return { team: Number(t) as 0 | 1, statue: kind === 's', i: Number(i) };
+  };
+  dragHandlers = {
+    ghost(p) {
+      const d = parse(p);
+      if (d.statue) return miniToken({ team: d.team, statue: true }, 64);
+      const u = P.teams[d.team].units[d.i];
+      const { element, cls } = parsePairingKey(u.key);
+      return miniToken({ team: d.team, element, cls, level: u.level }, 64);
+    },
+    click(p) {
+      const d = parse(p);
+      if (d.statue) P.teams[d.team].statues!.splice(d.i, 1);
+      else P.teams[d.team].units.splice(d.i, 1);
+      P.error = '';
+      render();
+    },
+    drop(p, target) {
+      const d = parse(p);
+      const team = P.teams[d.team];
+      const t = target;
+      if (!t || t.dataset.col === undefined) {
+        // Dropped off the board: remove.
+        if (d.statue) team.statues!.splice(d.i, 1);
+        else team.units.splice(d.i, 1);
+        return render();
+      }
+      const { side, home } = toHome({ col: Number(t.dataset.col), row: Number(t.dataset.row) });
+      if (side !== d.team) {
+        P.error = 'Units stay in their own half';
+        return render();
+      }
+      if (!occupied(team, home)) {
+        if (d.statue) team.statues![d.i] = home;
+        else team.units[d.i] = { ...team.units[d.i], hex: home };
+        P.error = '';
+      }
+      render();
+    },
+  };
 }
 
 render();
