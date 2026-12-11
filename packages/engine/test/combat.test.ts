@@ -95,13 +95,30 @@ describe('targeting and movement', () => {
     for (let i = 1; i < path.length; i++) expect(hexDistance(path[i - 1], path[i])).toBeLessThanOrEqual(1);
     const startDist = hexDistance(at(0, 9), at(9, 0));
     const arrive = res.frames.find((f) => hexDistance(f.entities[0].hex, f.entities[1].hex) === 1)!;
-    expect(arrive.t).toBe((startDist - 2) * cfg.combat.moveMsPerHex);
+    expect(arrive.t).toBe((startDist - 2) * cfg.combat.meleeMoveMsPerHex);
     // Once adjacent it never moves again, and it deals damage.
     const last = path[path.length - 1];
-    expect(res.frames.filter((f) => f.t >= arrive.t + cfg.combat.moveMsPerHex).every((f) => f.entities[0].hex.col === last.col && f.entities[0].hex.row === last.row)).toBe(true);
+    expect(res.frames.filter((f) => f.t >= arrive.t + cfg.combat.meleeMoveMsPerHex).every((f) => f.entities[0].hex.col === last.col && f.entities[0].hex.row === last.row)).toBe(true);
     expect(res.entities[1].hp).toBeLessThan(res.entities[1].maxHp);
     // The target (a placeholder) never moves.
     expect(res.frames.every((f) => f.entities[1].hex.col === 9 && f.entities[1].hex.row === 0)).toBe(true);
+  });
+
+  it('melee units walk faster than ranged units', () => {
+    const run = (cls: UnitClass, range: number) =>
+      fight([attacker('Fire', cls, { range }), dummy('Ice', 'Caster')], [
+        { name: 'A', units: [{ key: pairingKey('Fire', cls), level: 1, hex: at(0, 9) }] },
+        { name: 'B', units: [{ key: 'Ice/Caster', level: 1, hex: away(9, 0) }] },
+      ], undefined, 1, true);
+    const firstStepAt = (r: ReturnType<typeof run>) => r.frames.find((f) => f.entities[0].hex.row !== 9 || f.entities[0].hex.col !== 0)!.t;
+    const melee = run('Bruiser', 1);
+    const ranged = run('Caster', 2);
+    expect(cfg.combat.meleeMoveMsPerHex).toBeLessThan(cfg.combat.moveMsPerHex);
+    // Compare when each reaches its 4th hex.
+    const fourth = (r: ReturnType<typeof run>) => r.frames.find((f) => hexDistance(f.entities[0].hex, at(0, 9)) >= 4)!.t;
+    expect(fourth(melee)).toBe(3 * cfg.combat.meleeMoveMsPerHex);
+    expect(fourth(ranged)).toBe(3 * cfg.combat.moveMsPerHex);
+    expect(firstStepAt(melee)).toBe(0);
   });
 
   it('a unit already in range does not move', () => {

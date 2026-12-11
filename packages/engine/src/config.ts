@@ -31,7 +31,15 @@ export interface GameConfig {
   board: { cols: number; rows: number; deployRows: number };
   rounds: { neutralRounds: number; neutralLineups: UnitClass[][] };
   stageDamage: StageDamage[];
-  combat: { timeoutMs: number; tickMs: number; frameEveryMs: number; moveMsPerHex: number };
+  combat: {
+    timeoutMs: number;
+    tickMs: number;
+    frameEveryMs: number;
+    /** Time to walk one hex for ranged units (basic attack range 2+). */
+    moveMsPerHex: number;
+    /** Time to walk one hex for melee units (range 1). */
+    meleeMoveMsPerHex: number;
+  };
   bots: {
     defaultLuck: number;
     /** Index = luck level - 1. Successful build-directed purchases allowed per round. */
@@ -155,7 +163,7 @@ export const DEFAULT_CONFIG: GameConfig = {
     { fromRound: 13, base: 7 },
     { fromRound: 17, base: 10 },
   ],
-  combat: { timeoutMs: 30_000, tickMs: 10, frameEveryMs: 100, moveMsPerHex: 600 },
+  combat: { timeoutMs: 30_000, tickMs: 10, frameEveryMs: 100, moveMsPerHex: 600, meleeMoveMsPerHex: 500 },
   bots: { defaultLuck: 3, purchasesPerRound: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
   shortlist: { fraction: 0.25, min: 2 },
   champion: { hpBase: 6, hpPerLevel: 2, ampBase: 7, ampPerLevel: 3 },

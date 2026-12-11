@@ -868,7 +868,7 @@ class CombatSim {
     if (!to) return; // fully blocked: wait and try again next tick
     const from = e.hex;
     this.moveTo(e, to); // the destination is reserved immediately, so nobody else can step into it
-    const ms = e.def?.moveMsPerHex ?? this.cfg.combat.moveMsPerHex;
+    const ms = e.def?.moveMsPerHex ?? (e.range <= 1 ? this.cfg.combat.meleeMoveMsPerHex : this.cfg.combat.moveMsPerHex);
     e.move = { from, to, start: this.t, end: this.t + ms };
   }
 

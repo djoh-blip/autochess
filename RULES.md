@@ -10,7 +10,7 @@ These are implementation choices where the draft was silent or ambiguous. All ar
 - **Shortlist**: 25% of eligible opponents rounded up, minimum two, always containing the real opponent (for a copied board, the owner of the copied board, flagged as a copy).
 
 ## Movement (replaces "units hold their hex")
-- Units walk one hex at a time. A step takes `combat.moveMsPerHex` (600 ms by default, set in config; a unit can override it with `moveMsPerHex`).
+- Units walk one hex at a time. Melee units (range 1) take `combat.meleeMoveMsPerHex` per hex (500 ms); ranged units take `combat.moveMsPerHex` (600 ms). Both are in config, and a unit can override its own speed with `moveMsPerHex`.
 - Each moment a unit is free (not stunned, casting, mid-strike or mid-step), it does the first of these that applies:
   1. Cast its ability if it is ready and has a valid target.
   2. If any enemy is within basic attack range, stand still and attack (waiting for the attack timer if needed).
