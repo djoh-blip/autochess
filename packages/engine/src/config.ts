@@ -39,6 +39,8 @@ export interface GameConfig {
     moveMsPerHex: number;
     /** Time to walk one hex for melee units (range 1). */
     meleeMoveMsPerHex: number;
+    /** How long a unit keeps chasing a target that left its attack range before picking a new one. */
+    retargetGraceMs: number;
   };
   bots: {
     defaultLuck: number;
@@ -163,7 +165,7 @@ export const DEFAULT_CONFIG: GameConfig = {
     { fromRound: 13, base: 7 },
     { fromRound: 17, base: 10 },
   ],
-  combat: { timeoutMs: 30_000, tickMs: 10, frameEveryMs: 100, moveMsPerHex: 600, meleeMoveMsPerHex: 500 },
+  combat: { timeoutMs: 30_000, tickMs: 10, frameEveryMs: 100, moveMsPerHex: 600, meleeMoveMsPerHex: 500, retargetGraceMs: 1000 },
   bots: { defaultLuck: 3, purchasesPerRound: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
   shortlist: { fraction: 0.25, min: 2 },
   champion: { hpBase: 6, hpPerLevel: 2, ampBase: 7, ampPerLevel: 3 },
