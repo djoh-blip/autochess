@@ -27,8 +27,9 @@ These are implementation choices where the draft was silent or ambiguous. All ar
 - Time advances in 10 ms ticks; the timeout is 30 s. Teams alternate acting first every tick so neither side gets an edge. Simultaneous wipes are draws.
 - A unit's first basic attack can happen as soon as an enemy is in range; after that it waits `1 / attackSpeed` seconds.
 - **Taunt**: a taunted unit attacks its taunter if it is within basic attack range; otherwise it uses normal targeting. Earth Statues rank like Tanks for target priority.
-- **Amplification** (Champion, Magma, Light, Assassin, items) is additive, applied before Armor/Magic Resist. **Ignite ticks, Thunder, Slayer bonus damage and Statue explosions are not amplified.**
-- **Damage order**: amp → Chill's physical reduction → Armor/MR → Tank Damage Reduction → shields (soonest-expiring first) → Health → Lifesteal → Dark mark → Dark execute → death effects.
+- **Amplification** (Champion, Magma, Light, Assassin, items) is additive, applied before Armor/Magic Resist, and only to physical and magic damage (final list). True Damage only takes amp that is named for it: the Earth Slayer's converted Attack Speed and Magma Rain's half Magma amp. **Ignite, Bleed and Poison ticks, Thunder and Statue explosions are not amplified.**
+- **Damage order**: amp → Chill's physical reduction → vulnerability (Nature Caster poison, all damage types) → Armor/MR → Tank Damage Reduction → Nature Tank Damage Reduction → Metal Tank cage → shields (soonest-expiring first) → Health → Lifesteal → shield break reactions (Light Tank) → Dark mark → Dark execute → death effects.
+- **Slayer bonus** (final list): once per distinct basic attack or ability hit, so ricochets, the Water Slayer thrust, Arcane missiles, Light beams and thorn plant attacks each get it. Bonus damage riders that are part of the same hit (Metal Slayer weapons, Dark Slayer dart, Water rain bonus) share that one application.
 - **Ignite**: each stack keeps the unit that applied it; each tick's damage per stack is credited to that unit (for Lifesteal). Ticks start 1 s after the first stack and keep their cadence on refresh. Ignite strength uses the applying team's current Fire tier. On spread (Fire 8/10), the newest stacks pass first and keep their original sources.
 - **Metal**: when one hit crosses several 10% thresholds, each threshold is processed in turn (point, then tier update, then cooldown refund at the new tier). Metal's bonus Magic Resist counts toward prevented damage.
 - **Dark execute vs. survive**: the Dark 6 survive effect only stops lethal *damage*. An execution is not damage, so it kills a unit even if its survive effect is unused.
@@ -36,10 +37,14 @@ These are implementation choices where the draft was silent or ambiguous. All ar
 - **Nature**: Nature units get +50% of the Max Health, Attack/Magic Power and Armor/Magic Resist bonuses; regeneration and healing received are the same for everyone.
 - **Light**: tier = number of distinct Light units that have been healed or shielded this fight (min 1 while one is fielded). The Damage Amp uses the current tier.
 - **Ice**: Crowd Control from an Ice unit's ability (stun, root, taunt, knockback) applies Chill. Chill strength uses the Ice team's current tier.
-- **Water**: the repeat cast re-targets if the first target died. Status durations naturally keep the longer one; shields from the same cast pair keep the larger.
+- **Water**: the repeat cast re-targets if the first target died. Status durations naturally keep the longer one; shields from the same cast pair keep the larger. Scripted Water kits cast twice too: each cast picks its own target (Water Bruiser prefers a different enemy, Water Caster prefers allies outside the first zone), and each counts toward "every fourth cast".
 - **Wind** cooldown reduction is applied when a cooldown starts; Wind and Caster factors multiply (6 s → 2.34 s at 40% and 35%). Start Cooldown is only reduced by Caster.
 - **Cast interruption**: abilities default to *pause* while stunned; content can choose cancel or continue.
-- **Placeholder units** (used until the roster exists) take no actions in combat.
+- **Placeholder units** (only used if a roster leaves a pairing out) take no actions in combat.
+- **Summons** (thorn plants, skeletons) are units of their owner's team: they can be attacked and hit by areas, but they don't count for the win, for traits or as corpses. On equal distance, units prefer real units over summons. Summons have their owner's base Armor and Magic Resist (the file gives none).
+- **Polymorph** works like a stun on the target (no moving, attacking or casting). The other team ignores it for basic attacks, walking targets and targeted abilities while any other enemy is available; area damage still hits it.
+- **Silence** only blocks starting an ability; attacks and moving continue.
+- **Bleed / Poison**: one per source per target. Reapplying extends the end time and keeps the tick times. Ticks are not amplified.
 
 ## Bots
 - Each purchase opportunity walks the build's priorities (then fallbacks) from the top and buys one copy of the first valid step. Gold for the round's planned XP purchase is reserved first; XP is bought after unit purchases.
@@ -55,11 +60,10 @@ How the Fire unit descriptions were read where the wording left room:
 
 ## Electric, Wind and Ice units (content/roster.json)
 These kits are scripted in the engine (`ability.kit`); their numbers live in `ability.params`. Shared readings:
-- **Thunder** is the Electric trait strike. It needs Electric 2 (two Electric points), so a single level 1 Electric unit never gets its "after Thunder" upgrades. Thunder resolves before any cast due on the same tick.
-- **Chill** is the Ice trait's Chill (slower attacks, less physical damage dealt). Where a unit says "Chill for N seconds" it uses that duration; the Ice Assassin's 3 s / 4 s follows the Ice tier. Reapplying keeps the longer remaining time. At Ice 5, ability damage from Ice units also applies Chill.
+- Where a unit says "Chill for N seconds" it uses that duration; the Ice Assassin's 3 s / 4 s follows the Ice tier.
 - Abilities that need an enemy near them (Electric Bruiser, Electric Tank, Ice Tank, Wind Bruiser, Ice Bruiser) wait with a ready cooldown until one is in reach, rather than casting at nothing. The Wind Tank always casts, so its rotation also advances on a damage cast that hits nobody.
 - Dashing Assassins switch their attack target to the enemy they dove onto. "Enemy" picks for dashes and ricochets ignore Earth Statues; area damage still hits them.
-- Ability names on the units (e.g. "Lightning Dash") are placeholders, since the file doesn't name them.
+- Ability names on the units (e.g. "Lightning Dash") are placeholders where the file doesn't name them.
 
 Electric:
 - **Assassin**: dashes through the nearest enemy within 4 and lands on the open hex next to it that is farthest from where the dash started (it must be farther than the target, i.e. on its far side). If none is open, it deals the damage from where it stands. The second dash after Thunder picks the lowest current Health enemy within 3 of the landing hex (not the first target) and lands the same way.
@@ -81,4 +85,55 @@ Ice:
 - **Slayer**: every second basic attack adds the spear as a separate magic hit after the basic attack.
 - **Tank**: the death explosion uses the Tank's Magic Power at death and also happens if it dies to Thunder or Ignite.
 
-Units not in the roster file are filled in with do-nothing placeholders (`completeRoster`).
+## Water, Nature, Earth, Magma, Metal, Arcane, Light and Dark units (content/roster.json)
+All 60 units are now real (from Autochess_v0_1_Units_and_Traits.md). Ability names are placeholders except Judgement, Magma Rain, Magma Bolt and Polymorph. Readings where the wording left room:
+
+Water:
+- **Assassin**: lands on the open hex next to the target that is farthest from its start (far side); "every fourth cast" counts each Water cast separately.
+- **Bruiser**: the pull moves the target 1 hex to the open neighbour closest to the Bruiser, if that is closer than where it stood.
+- **Caster**: the zone centre is any hex within 4 (the Caster counts as an ally inside). The first heal lands on cast. Bonus damage is a separate magic hit on each basic attack of an ally standing in the rain.
+- **Slayer**: the 2-hex line is one of the 6 straight hex directions; the cast waits until a line holds an enemy.
+- **Tank**: marks are picked one by one: most enemies not yet covered, then most enemies overall, then closest. Bombs use the Tank's Magic Power when placed, hit whoever stands in a blast when they go off, and still go off if the Tank dies.
+
+Nature:
+- **Assassin**: casts once, at its 4 s start cooldown. "Dealt the most damage" includes all damage so far (ties: nearest). The bonus is added to each basic attack after transforming.
+- **Bruiser**: "bonus Max Health" means every percentage and flat Max Health bonus (traits, Champion, items).
+- **Caster**: damage at 0, 1, 2 and 3 s. Reapplying restarts the 4 hits and the 4 s vulnerability.
+- **Slayer**: a plant snapshots the Slayer's Max Health and Attack Power when it sprouts and never moves.
+- **Tank**: the taunt never makes enemies walk to the bear; it only redirects attacks of enemies that already have it in range.
+
+Earth:
+- **Assassin**: the charge path is up to 5 steps over open hexes; it teleports along it instantly.
+- **Bruiser**: one shield that keeps growing (no expiry); if it breaks, the next second starts a new one.
+- **Slayer**: Attack Speed slows still reduce its attack rate; bonus Attack Speed never raises it.
+- **Tank**: allies counted for the shield include Earth Statues, not summons. Recasting replaces the old shield and resets the two-attacker count.
+
+Magma:
+- **Bruiser**: "level-scaled base Attack Power" is the unit's Attack Power from its level, before other bonuses.
+- **Slayer**: the 40% cap is crit chance from this passive. Basic attack crits multiply the attack's main hit.
+- **Tank**: the cast is used on cooldown even at full Health.
+
+Metal:
+- **Bruiser**: Bleed total = (4 + Level/2)% of the target's Max Health, split over 4 one-second ticks.
+- **Caster**: the cone is the 3-hex-deep wedge within 30 degrees of one of the 6 hex directions (1 + 3 + 3 hexes).
+- **Tank**: the zone is centred on the Tank with radius 2. Damage to statues inside also feeds it. The collapse uses the full capacity and hits enemies inside the zone at that moment.
+
+Arcane:
+- **Assassin**: isolated = no other unit of the target's team within 1 hex. If its start hex is taken, it stays beside the target.
+- **Caster**: "last living enemy" counts units only (not statues or summons).
+- **Slayer**: missiles pick targets at fire time, so a missile goes on to the next enemy if one dies.
+- **Tank**: "safe" = outside every living enemy unit's current attack range. Ties: nearest to the ally, then top row first.
+
+Light:
+- **Assassin**: "the one attacking the lowest-Health ally" uses each enemy's current attack target.
+- **Bruiser**: the heal goes to itself and to one other wounded ally (lowest Health %) within 2.
+- **Caster**: the Caster can heal itself. Jumps only go to wounded allies not healed yet by this orb.
+- **Slayer**: heals and shields from itself don't give charges; Lifesteal and regeneration don't count.
+- **Tank**: "breaks from damage" includes the hit that kills the holder; then only the smite happens.
+
+Dark:
+- **Bruiser**: the consumed Poison damage is not amplified (like its ticks).
+- **Caster**: corpses come from enemy units that died anywhere on the board; each corpse raises one skeleton. Skeletons attack and walk like units and vanish after 8 s without counting as a death.
+- **Slayer**: the dart is part of the third attack (same Slayer bonus) and counts as a cast for stats.
+- **Tank**: chains only bind enemy units (not statues) and last 3 s; a chain also ends if the Tank dies.
+

@@ -243,15 +243,15 @@ export const DEFAULT_CONFIG: GameConfig = {
       cooldownRefundMs: [1000, 1000, 1250, 1500, 2000],
     },
     Arcane: {
-      thresholds: [2, 4, 6, 8, 10, 12, 14, 16],
+      thresholds: [2, 4, 6, 8, 10, 12, 13, 14],
       magicPowerPerPoint: [12, 14, 16, 18, 20, 22, 24, 26],
       shieldPctPerPoint: [0.03, 0.04, 0.04, 0.05, 0.05, 0.06, 0.06, 0.07],
       shieldMs: 6000,
     },
     Light: {
       thresholds: [1, 2, 3, 4, 5],
-      healShieldBonus: [0.15, 0.22, 0.3, 0.38, 0.45],
-      amp: [0.1, 0.15, 0.2, 0.28, 0.35],
+      healShieldBonus: [0.15, 0.22, 0.3, 0.38, 0.4],
+      amp: [0.1, 0.15, 0.2, 0.28, 0.3],
       ampMs: 4000,
     },
     Dark: {

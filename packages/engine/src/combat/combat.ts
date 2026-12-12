@@ -72,10 +72,10 @@ export type FxEvent =
   | { t: number; kind: 'proc'; src: number; tgt: number; label: string }
   | { t: number; kind: 'castStart'; src: number; tgt: number; ms: number }
   | { t: number; kind: 'cast'; src: number; tgt: number; label: string; twice: boolean }
-  | { t: number; kind: 'hit'; src: number; tgt: number; amount: number; absorbed: number; dmg: DamageType; tag: 'basic' | 'ability' | 'ignite' | 'other' }
+  | { t: number; kind: 'hit'; src: number; tgt: number; amount: number; absorbed: number; dmg: DamageType; tag: 'basic' | 'ability' | 'ignite' | 'other'; crit?: boolean }
   | { t: number; kind: 'heal'; tgt: number; amount: number }
   | { t: number; kind: 'shield'; tgt: number; amount: number; ms: number }
-  | { t: number; kind: 'status'; tgt: number; status: 'stun' | 'root' | 'taunt' | 'chill' | 'healCut'; ms: number }
+  | { t: number; kind: 'status'; tgt: number; status: 'stun' | 'root' | 'taunt' | 'chill' | 'healCut' | 'polymorph' | 'silence' | 'poison' | 'bleed'; ms: number }
   | { t: number; kind: 'ignite'; tgt: number; stacks: number }
   | { t: number; kind: 'dash'; src: number; from: Hex; to: Hex }
   | { t: number; kind: 'knockback'; tgt: number; from: Hex; to: Hex }
@@ -85,14 +85,28 @@ export type FxEvent =
   | { t: number; kind: 'buff'; tgt: number; ms: number; ignite: boolean }
   | { t: number; kind: 'thunder'; team: 0 | 1; targets: number[] }
   /** A thrown or shot ability projectile (or a lightning arc from one unit to another). */
-  | { t: number; kind: 'bolt'; src: number; tgt: number; style: 'lightning' | 'shuriken' | 'spear' | 'gust' }
+  | { t: number; kind: 'bolt'; src: number; tgt: number; style: BoltStyle }
   /** An ability striking an area of hexes (drawn per element: lightning, ice spikes, gusts). */
   | { t: number; kind: 'strike'; src: number; center: Hex; radius: number }
   /** A board-wide storm started or refreshed by `src`, lasting `ms`. */
   | { t: number; kind: 'storm'; src: number; ms: number }
   /** `tgt` is frozen in ice (stunned and immune) for `ms`. */
   | { t: number; kind: 'freeze'; tgt: number; ms: number }
+  /** An ability covering specific hexes: a thrust line, a cone, bomb marks (and their blasts), an earthquake. */
+  | { t: number; kind: 'cells'; src: number; cells: Hex[]; style: 'thrust' | 'cone' | 'mark' | 'blast' | 'quake'; ms: number }
+  /** A summon appears (thorn plant sprouting, skeleton rising from a corpse at `from`). */
+  | { t: number; kind: 'summon'; tgt: number; summon: SummonKind; from?: Hex }
+  /** A tether from `src` to `tgt` lasting up to `ms` (Dark Tank chains). */
+  | { t: number; kind: 'chain'; src: number; tgt: number; ms: number }
+  /** Ground zone of a kit ability (Water rain, Metal cage) lasting `ms`. */
+  | { t: number; kind: 'field'; src: number; center: Hex; radius: number; ms: number; style: 'rain' | 'cage' | 'magma' }
+  /** A unit changes form (Nature transformations, Magma molten shell); `ms` 0 = rest of combat. */
+  | { t: number; kind: 'form'; tgt: number; form: UnitForm; ms: number }
   | { t: number; kind: 'death'; tgt: number; execute: boolean; at: Hex };
+
+export type BoltStyle = 'lightning' | 'shuriken' | 'spear' | 'gust' | 'water' | 'ring' | 'missile' | 'dart' | 'beam' | 'orb' | 'magma' | 'grave' | 'wire';
+export type SummonKind = 'plant' | 'skeleton';
+export type UnitForm = 'cougar' | 'boar' | 'bear' | 'serpent' | 'molten';
 
 export interface FrameEntity {
   id: number;
@@ -115,6 +129,12 @@ export interface FrameEntity {
   immune?: boolean;
   /** Has a stat-reducing debuff (e.g. Minor Thunder's shred). */
   shredded?: boolean;
+  polymorphed?: boolean;
+  silenced?: boolean;
+  poisoned?: boolean;
+  bleeding?: boolean;
+  /** Current transformation, if any. */
+  form?: UnitForm;
   /** While stepping: where the unit came from and how far along it is (0..1), for smooth animation. */
   from?: Hex;
   progress?: number;
@@ -142,7 +162,9 @@ export interface EntitySummary {
   uid: string;
   team: 0 | 1;
   label: string;
-  key: PairingKey | 'Statue';
+  key: PairingKey | 'Statue' | 'Summon';
+  /** For summons: what it is and who made it. */
+  summon?: { kind: SummonKind; owner: number };
   level: number;
   alive: boolean;
   hp: number;
@@ -180,6 +202,8 @@ interface Shield {
   amount: number;
   expiresAt: number;
   pairId?: number;
+  /** Called when damage breaks this shield (after the hit resolves). */
+  onBreak?: (attacker: Ent | null, holder: Ent) => void;
   onDamaged?: { effects: EffectDef[]; internalCooldownMs: number };
   nextReactAt?: number;
 }
@@ -210,6 +234,74 @@ interface KitState {
   attacksSinceThunder: number;
   /** Electric Tank's current ability shield (the larger one is kept). */
   tankShield: Shield | null;
+  /** Casts resolved by this kit (each Water cast counts). */
+  casts: number;
+  /** Nature Assassin: transformed and its prioritised enemy. */
+  transformed: boolean;
+  preyId: number;
+  /** Nature Tank Damage Reduction from casts. */
+  dr: number;
+  /** Earth Bruiser growing shield / Earth Tank shield and who has hit it. */
+  ownShield: Shield | null;
+  hitters: Set<number>;
+  fortified: boolean;
+  /** Earth Slayer / Metal Bruiser timed self-buffs. */
+  buffUntil: number;
+  /** Magma Bruiser Heat stacks, Magma Slayer crit chance. */
+  heat: number;
+  crit: number;
+  /** Arcane Caster: enemies it has Polymorphed. */
+  polymorphed: Set<number>;
+  /** Light Slayer charges. */
+  charges: number;
+  /** Dark Slayer consecutive attacks on one target. */
+  streakTarget: number;
+  streak: number;
+  /** Nature Slayer plant Attack Speed bonus (applies to its plants). */
+  plantBonus: number;
+}
+
+/** A damage-over-time status (Bleed, Poison) from one source. */
+interface Dot {
+  kind: 'bleed' | 'poison';
+  srcId: number;
+  type: DamageType;
+  perTick: number;
+  tickMs: number;
+  nextTick: number;
+  until: number;
+}
+
+interface RainZone {
+  team: 0 | 1;
+  srcId: number;
+  center: Hex;
+  radius: number;
+  end: number;
+  nextTick: number;
+  ticksLeft: number;
+  heal: number;
+  bonus: number;
+  tickMs: number;
+}
+
+interface CageZone {
+  team: 0 | 1;
+  srcId: number;
+  center: Hex;
+  radius: number;
+  end: number;
+  absorbPct: number;
+  capacity: number;
+  absorbed: number;
+  collapsePct: number;
+}
+
+interface Chain {
+  srcId: number;
+  tgtId: number;
+  until: number;
+  nextTick: number;
 }
 
 interface Scheduled {
@@ -240,7 +332,7 @@ interface Ent {
   team: 0 | 1;
   statue: boolean;
   def: UnitDef | null;
-  key: PairingKey | 'Statue';
+  key: PairingKey | 'Statue' | 'Summon';
   label: string;
   element: Element | null;
   cls: UnitClass | null;
@@ -297,6 +389,21 @@ interface Ent {
   /** Takes no damage until this time. */
   immuneUntil: number;
   ks: KitState;
+  /** Summoned unit (thorn plant, skeleton): its owner and when it expires. */
+  summon: { kind: SummonKind; ownerId: number; until: number } | null;
+  polyUntil: number;
+  silenceUntil: number;
+  /** Takes extra damage from all sources (Nature Caster poison). */
+  vulnUntil: number;
+  vulnPct: number;
+  dots: Map<string, Dot>;
+  magicDealt: number;
+  /** Taunt only redirects attacks when the taunter is in range (no forced walking). */
+  tauntSoft: boolean;
+  form: UnitForm | null;
+  formUntil: number;
+  /** Damage Amp from the Magma trait (part of staticAmp). */
+  magmaAmp: number;
   // trait state
   darkKilled: boolean;
   darkSurviveUsed: boolean;
@@ -363,6 +470,13 @@ class CombatSim {
   /** One-off delayed actions (kit heal ticks, retreat steps), run at the start of their tick. */
   private timers: { at: number; seq: number; fn: () => void }[] = [];
   private timerSeq = 0;
+  private rain: RainZone[] = [];
+  /** Nature Caster poison generation per caster and target (a refresh restarts the ticks). */
+  private venomGen = new Map<string, number>();
+  private cages: CageZone[] = [];
+  private chains: Chain[] = [];
+  /** Where enemy units died, per team that can raise them (Dark Caster). */
+  private corpses: { hex: Hex; team: 0 | 1; used: boolean }[] = [];
 
   constructor(
     inputs: [CombatTeamInput, CombatTeamInput],
@@ -373,6 +487,7 @@ class CombatSim {
     this.recordFrames = !!opts.recordFrames;
     this.teams = [this.setupTeam(inputs[0], 0), this.setupTeam(inputs[1], 1)];
     for (const team of this.teams) this.applyStartOfCombat(team);
+    for (const e of this.ents) this.startKit(e);
     for (const e of this.ents)
       e.start = {
         maxHp: e.maxHp,
@@ -472,12 +587,21 @@ class CombatSim {
         hpPct += (cfg.champion.hpBase + cfg.champion.hpPerLevel * u.level) / 100;
         staticAmp += (cfg.champion.ampBase + cfg.champion.ampPerLevel * u.level) / 2 / 100;
       }
+      let magmaAmp = 0;
       if (element === 'Magma') {
-        if (magmaUnits === tc.Magma.exact[0]) staticAmp += tc.Magma.soloBase + tc.Magma.soloPerLevel * u.level;
-        else if (magmaUnits === tc.Magma.exact[1]) staticAmp += tc.Magma.trioBase + tc.Magma.trioPerLevel * u.level;
+        if (magmaUnits === tc.Magma.exact[0]) magmaAmp = tc.Magma.soloBase + tc.Magma.soloPerLevel * u.level;
+        else if (magmaUnits === tc.Magma.exact[1]) magmaAmp = tc.Magma.trioBase + tc.Magma.trioPerLevel * u.level;
+        staticAmp += magmaAmp;
+      }
+      // Nature Bruiser: 25% more of every bonus Max Health.
+      let flatHp = statMod(mods, 'flat', 'maxHealth');
+      if (def.ability.kit === 'natureBruiser' && !def.placeholder) {
+        const k = def.ability.params!.bonusHpMult;
+        hpPct *= k;
+        flatHp *= k;
       }
 
-      const maxHp = def.health * mult * (1 + hpPct) + statMod(mods, 'flat', 'maxHealth');
+      const maxHp = def.health * mult * (1 + hpPct) + flatHp;
       const id = this.ents.length;
       const uid = u.uid ?? `${idx}:${u.key}`;
       const ent: Ent = {
@@ -499,6 +623,7 @@ class CombatSim {
         range: cls === 'Tank' ? 1 : def.range,
         champion: isChampion,
         staticAmp,
+        magmaAmp,
         arcanePoints,
       };
       if (isChampion) this.championUids[idx] = uid;
@@ -599,7 +724,22 @@ class CombatSim {
       move: null,
       targetLostAt: NO_TIME,
       immuneUntil: NO_TIME,
-      ks: { hitStacks: 0, stormStacks: 0, storm: null, charged: false, rot: 0, attacksSinceThunder: 0, tankShield: null },
+      ks: {
+        hitStacks: 0, stormStacks: 0, storm: null, charged: false, rot: 0, attacksSinceThunder: 0, tankShield: null,
+        casts: 0, transformed: false, preyId: -1, dr: 0, ownShield: null, hitters: new Set(), fortified: false, buffUntil: NO_TIME,
+        heat: 0, crit: 0, polymorphed: new Set(), charges: 0, streakTarget: -1, streak: 0, plantBonus: 0,
+      },
+      summon: null,
+      polyUntil: NO_TIME,
+      silenceUntil: NO_TIME,
+      vulnUntil: NO_TIME,
+      vulnPct: 0,
+      dots: new Map(),
+      magicDealt: 0,
+      tauntSoft: false,
+      form: null,
+      formUntil: NO_TIME,
+      magmaAmp: 0,
       darkKilled: false,
       darkSurviveUsed: false,
       metalProgress: 0,
@@ -630,6 +770,37 @@ class CombatSim {
         const amt = e.maxHp * tc.Arcane.shieldPctPerPoint[team.tiers.Arcane] * e.arcanePoints;
         this.addShield(e, e, amt, tc.Arcane.shieldMs);
       }
+    }
+  }
+
+  /** Recurring passives that run on their own clock. */
+  private startKit(e: Ent): void {
+    switch (this.kitOf(e)) {
+      case 'earthBruiser': {
+        const iv = this.kp(e, 'intervalMs');
+        this.every(e, iv, iv, () => {
+          const gain = this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * e.maxHp;
+          const cap = this.kp(e, 'capPct') * e.maxHp;
+          if (this.ownShieldUp(e)) {
+            const sh = e.ks.ownShield!;
+            const add = Math.min(gain, cap - sh.amount);
+            if (add > 0) sh.amount += add;
+          } else e.ks.ownShield = this.addShield(e, e, Math.min(gain, cap), Infinity);
+        });
+        return;
+      }
+      case 'magmaBruiser': {
+        const iv = this.kp(e, 'intervalMs');
+        this.every(e, iv, iv, () => {
+          if (e.ks.heat < this.kp(e, 'maxStacks')) e.ks.heat += 1;
+        });
+        return;
+      }
+      case 'magmaSlayer':
+        this.every(e, 1000, 1000, () => {
+          e.ks.crit = Math.min(this.kp(e, 'critCap'), e.ks.crit + this.kp(e, 'critBase') + this.kp(e, 'critPerLevel') * e.level);
+        });
+        return;
     }
   }
 
@@ -693,6 +864,7 @@ class CombatSim {
         team: e.team,
         label: e.label,
         key: e.key,
+        ...(e.summon ? { summon: { kind: e.summon.kind, owner: e.summon.ownerId } } : {}),
         level: e.level,
         alive: e.alive,
         hp: e.hp,
@@ -747,6 +919,7 @@ class CombatSim {
     }
     // Wind Caster storms keep going if the caster dies.
     for (const e of this.ents) if (e.ks.storm) this.stormTicks(e);
+    this.kitPeriodic(dt);
     for (const e of this.ents) {
       if (!e.alive) continue;
       // Ignite ticks (cadence independent of refreshes).
@@ -810,6 +983,79 @@ class CombatSim {
     for (const team of this.teams) this.updateIceTier(team);
   }
 
+  /** Damage over time, rain and cage zones, chains, regeneration, summon and form expiry. */
+  private kitPeriodic(dt: number): void {
+    for (const e of this.ents) {
+      if (!e.alive) continue;
+      // Summons that run out simply vanish (no kill credit, no corpse).
+      if (e.summon && this.t >= e.summon.until) {
+        e.alive = false;
+        e.cast = null;
+        this.occ.delete(hexKey(e.hex));
+        this.fx({ kind: 'death', tgt: e.id, execute: false, at: { ...e.hex } });
+        this.emit('death', e.team, `${e.uid} crumbles away`);
+        continue;
+      }
+      if (e.form && this.t >= e.formUntil) e.form = null;
+      // Bleed and Poison.
+      for (const [key, d] of e.dots) {
+        while (e.alive && d.nextTick <= this.t && d.nextTick <= d.until) {
+          this.dealDamage(this.ents[d.srcId], e, d.perTick, d.type, { direct: false, noAmp: true });
+          d.nextTick += d.tickMs;
+        }
+        if (d.nextTick > d.until) e.dots.delete(key);
+      }
+      // Water Tank regeneration.
+      if (e.alive && this.kitOf(e) === 'waterTank') this.heal(e, e, e.maxHp * this.kp(e, 'regenPct') * (dt / 1000), { regen: true });
+    }
+    // Water Caster rain: heal allies inside on cast and every second after.
+    for (const z of this.rain) {
+      while (z.ticksLeft > 0 && z.nextTick <= this.t) {
+        z.ticksLeft -= 1;
+        z.nextTick += z.tickMs;
+        const src = this.ents[z.srcId];
+        for (const o of this.ents)
+          if (o.alive && o.team === z.team && !o.statue && hexDistance(z.center, o.hex) <= z.radius) this.heal(src, o, z.heal);
+      }
+    }
+    this.rain = this.rain.filter((z) => this.t < z.end || z.ticksLeft > 0);
+    // Metal Tank cage: collapses once full.
+    for (const c of this.cages) {
+      if (c.absorbed < c.capacity - 1e-6 || this.t >= c.end) continue;
+      const src = this.ents[c.srcId];
+      const cells = this.cellsWithin(c.center, c.radius);
+      this.fx({ kind: 'cells', src: c.srcId, cells, style: 'blast', ms: 500 });
+      this.emit('collapse', c.team, `${src.uid}'s cage collapses`);
+      for (const o of this.ents)
+        if (o.alive && o.team !== c.team && hexDistance(c.center, o.hex) <= c.radius) this.kitDamage(src, o, c.absorbed * c.collapsePct, 'magic');
+      c.end = this.t;
+    }
+    this.cages = this.cages.filter((c) => this.t < c.end);
+    // Dark Tank chains.
+    for (const ch of this.chains) {
+      const src = this.ents[ch.srcId];
+      const tgt = this.ents[ch.tgtId];
+      if (!src.alive || !tgt.alive || hexDistance(src.hex, tgt.hex) > this.kp(src, 'radius')) {
+        ch.until = -1;
+        continue;
+      }
+      while (ch.nextTick <= this.t && ch.nextTick <= ch.until && tgt.alive && src.alive) {
+        ch.nextTick += this.kp(src, 'tickMs');
+        const dealt = this.kitDamage(src, tgt, this.kitFlat(src, 'chainFlat') + this.kp(src, 'chainMpRatio') * this.stat(src, 'magicPower'), 'magic');
+        this.heal(src, src, dealt * this.kp(src, 'healPct'));
+      }
+    }
+    this.chains = this.chains.filter((ch) => ch.until >= 0 && ch.nextTick <= ch.until);
+  }
+
+  /** All board hexes within `r` of `c`. */
+  private cellsWithin(c: Hex, r: number): Hex[] {
+    const out: Hex[] = [];
+    for (let row = 0; row < this.cfg.board.rows; row++)
+      for (let col = 0; col < this.cfg.board.cols; col++) if (hexDistance(c, { col, row }) <= r) out.push({ col, row });
+    return out;
+  }
+
   private zoneHit(z: Zone): void {
     z.remaining -= 1;
     const src = this.ents[z.srcId];
@@ -822,7 +1068,8 @@ class CombatSim {
 
   private act(e: Ent): void {
     const ability = e.def!.ability;
-    const stunned = this.t < e.stunUntil;
+    // Polymorph stops moving, attacking and casting like a stun.
+    const stunned = this.t < e.stunUntil || this.t < e.polyUntil;
     // Scheduled multi-hits (repeat effects) follow the ability's crowd-control behaviour.
     if (e.scheduled.length) {
       const behavior = ability.ccBehavior ?? 'pause';
@@ -868,7 +1115,7 @@ class CombatSim {
     }
 
     // Start an ability.
-    if (!e.cast && this.t >= e.channelUntil && ability.kind === 'active' && this.t >= e.cooldownReadyAt && !e.pendingCooldownAfterActive) {
+    if (!e.cast && this.t >= e.channelUntil && this.t >= e.silenceUntil && ability.kind === 'active' && this.t >= e.cooldownReadyAt && !e.pendingCooldownAfterActive) {
       const target = ability.kit ? this.kitTarget(e, ability) : this.pickAbilityTarget(e, ability);
       if (target !== undefined) {
         const castTime = ability.castTimeMs ?? 0;
@@ -893,21 +1140,21 @@ class CombatSim {
       }
       return; // in range: stand and fight
     }
-    // Nothing in range: take one step toward an enemy.
-    if (this.t >= e.rootUntil) this.step(e);
+    // Nothing in range: take one step toward an enemy (thorn plants are rooted in place).
+    if (this.t >= e.rootUntil && e.summon?.kind !== 'plant') this.step(e);
   }
 
   // ---------------------------------------------------------------- movement
 
   /** The enemy a unit walks toward: its taunter, else the nearest enemy (class priority, then current target, then id). */
   private moveTarget(e: Ent): Ent | null {
-    if (this.t < e.tauntUntil && e.tauntBy >= 0 && this.ents[e.tauntBy].alive) return this.ents[e.tauntBy];
+    if (this.t < e.tauntUntil && !e.tauntSoft && e.tauntBy >= 0 && this.ents[e.tauntBy].alive) return this.ents[e.tauntBy];
     // During the grace window, follow the target that just stepped out of range.
     const cur = e.targetId >= 0 ? this.ents[e.targetId] : null;
-    if (cur && cur.alive && e.targetLostAt !== NO_TIME && this.t - e.targetLostAt < this.cfg.combat.retargetGraceMs) return cur;
-    const pr = this.cfg.traits.classTargetPriority;
-    const prio = (o: Ent): number => (o.statue ? pr.Tank : pr[o.cls!]);
-    const enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
+    if (cur && cur.alive && !this.isPoly(cur) && e.targetLostAt !== NO_TIME && this.t - e.targetLostAt < this.cfg.combat.retargetGraceMs) return cur;
+    const prio = (o: Ent): number => this.prio(o);
+    let enemies = this.ents.filter((o) => o.alive && o.team !== e.team && !this.isPoly(o));
+    if (!enemies.length) enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
     enemies.sort(
       (a, b) =>
         hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) ||
@@ -955,7 +1202,7 @@ class CombatSim {
   private step(e: Ent): void {
     const target = this.moveTarget(e);
     if (!target) return;
-    const range = e.range;
+    const range = this.range(e);
     let to = this.firstStep(e, (h) => hexDistance(h, target.hex) <= range, target.hex);
     if (!to) {
       // Preferred target is walled off: walk toward any enemy that can be reached.
@@ -973,15 +1220,24 @@ class CombatSim {
   private acquireBasicTarget(e: Ent): Ent | null {
     const team = this.teams[e.team];
     // Taunt overrides target preference while the taunter is in reach.
+    const range = this.range(e);
     if (this.t < e.tauntUntil && e.tauntBy >= 0) {
       const tb = this.ents[e.tauntBy];
-      if (tb.alive && hexDistance(e.hex, tb.hex) <= e.range) return tb;
+      if (tb.alive && hexDistance(e.hex, tb.hex) <= range) return tb;
+    }
+    // Nature Assassin: its chosen prey comes first while in range.
+    if (e.ks.preyId >= 0) {
+      const prey = this.ents[e.ks.preyId];
+      if (prey.alive && !this.isPoly(prey) && hexDistance(e.hex, prey.hex) <= range) {
+        e.targetLostAt = NO_TIME;
+        return prey;
+      }
     }
     // Sticky targeting: keep the current target while it is alive and in range. If it steps out of range,
     // hold on to it (no attacks on anyone else) for a short grace window before picking a new target.
     const cur = e.targetId >= 0 ? this.ents[e.targetId] : null;
-    if (cur && cur.alive && cur.team !== e.team) {
-      if (hexDistance(e.hex, cur.hex) <= e.range) {
+    if (cur && cur.alive && cur.team !== e.team && !this.isPoly(cur)) {
+      if (hexDistance(e.hex, cur.hex) <= range) {
         e.targetLostAt = NO_TIME;
         return cur;
       }
@@ -989,15 +1245,14 @@ class CombatSim {
       if (this.t - e.targetLostAt < this.cfg.combat.retargetGraceMs) return null;
     }
     e.targetLostAt = NO_TIME;
-    let eligible = this.ents.filter((o) => o.alive && o.team !== e.team && hexDistance(e.hex, o.hex) <= e.range);
+    let eligible = this.ents.filter((o) => o.alive && o.team !== e.team && !this.isPoly(o) && hexDistance(e.hex, o.hex) <= range);
     if (eligible.length === 0) return null;
     // Dark 2: Dark units prioritise marked enemies in range.
     if (e.element === 'Dark' && team.darkTier >= 1) {
       const marked = eligible.filter((o) => this.t < o.markUntil);
       if (marked.length) eligible = marked;
     }
-    const pr = this.cfg.traits.classTargetPriority;
-    const prio = (o: Ent): number => (o.statue ? pr.Tank : pr[o.cls!]);
+    const prio = (o: Ent): number => this.prio(o);
     eligible.sort((a, b) => {
       const d = hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex);
       if (d) return d;
@@ -1016,14 +1271,14 @@ class CombatSim {
     const shieldedBefore = this.shieldTotal(target) > 0;
     const ba = e.def!.basicAttack;
     const ab = e.def!.ability;
-    const kit = ab.kit;
+    const kit = e.def!.placeholder ? undefined : ab.kit;
     const dtype: DamageType = ba?.damageType ?? 'physical';
     const ap = this.stat(e, 'attackPower');
     // Splash targets are fixed before the main hit lands.
     const splash = ba?.splashAdjacentPct
       ? this.ents.filter((o) => o.alive && o.team !== e.team && o !== target && hexDistance(o.hex, target.hex) === 1)
       : [];
-    this.fx({ kind: 'attack', src: e.id, tgt: target.id, ranged: e.range > 1, dmg: dtype, splash: splash.map((o) => o.id) });
+    this.fx({ kind: 'attack', src: e.id, tgt: target.id, ranged: this.range(e) > 1, dmg: dtype, splash: splash.map((o) => o.id) });
     let raw = ap;
     // Wind Slayer: the enhanced attack held after a retreat.
     if (kit === 'windSlayer' && e.ks.charged) {
@@ -1031,8 +1286,31 @@ class CombatSim {
       raw += this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap;
       this.fx({ kind: 'bolt', src: e.id, tgt: target.id, style: 'gust' });
     }
+    // Nature Assassin (cougar): bonus scaled by the target's missing Health.
+    if (kit === 'natureAssassin' && e.ks.transformed) raw += (this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap) * (1 - target.hp / target.maxHp);
+    // Nature Bruiser: % of own Max Health.
+    if (kit === 'natureBruiser') raw += e.maxHp * (this.kp(e, 'hitPctBase') + this.kp(e, 'hitPctPerLevel') * e.level);
+    // Earth Assassin: every Nth attack hits harder.
+    if (kit === 'earthAssassin' && e.attackCount % this.kp(e, 'everyN') === 0) raw += this.kitFlat(e, 'bonusFlat') + this.kp(e, 'bonusApRatio') * ap;
+    // Magma Slayer: critical hits.
+    const crit = kit === 'magmaSlayer' && this.rng.next() < e.ks.crit;
+    if (crit) raw *= this.kp(e, 'critMult');
+    // Metal Slayer: Chisel lands before the hit.
+    let weapon: 'chisel' | 'spike' | 'blade' | null = null;
+    if (kit === 'metalSlayer') {
+      const key = `chisel:${e.id}`;
+      const min = this.kp(e, 'chiselMin');
+      if ((this.stat(target, 'armor') >= min || this.stat(target, 'magicResist') >= min) && !target.buffs.some((x) => x.key === key && x.until > this.t)) {
+        weapon = 'chisel';
+        const c = this.kp(e, 'chisel');
+        this.addDebuff(target, key, { flat: { armor: -c, magicResist: -c } }, this.kp(e, 'chiselMs'));
+      } else weapon = target.maxHp >= this.kp(e, 'spikeHpRatio') * e.maxHp ? 'spike' : 'blade';
+      this.fx({ kind: 'bolt', src: e.id, tgt: target.id, style: weapon === 'blade' ? 'ring' : 'dart' });
+    }
     const armorPen = kit === 'windBruiser' ? this.kp(e, 'armorPen') : 0;
-    this.dealDamage(e, target, raw, dtype, { direct: true, basic: true, armorPen });
+    // Earth Slayer: bonus Attack Speed becomes Damage Amp on basic attacks.
+    const convAmp = kit === 'earthSlayer' ? this.attackSpeedBonus(e) : 0;
+    this.dealDamage(e, target, raw, dtype, { direct: true, basic: true, armorPen, extraAmp: convAmp, crit });
     for (const o of splash) this.dealDamage(e, o, ap * ba!.splashAdjacentPct!, dtype, { direct: true, basic: true });
     if (kit === 'windBruiser') e.ks.hitStacks = Math.min(this.kp(e, 'maxStacks'), e.ks.hitStacks + 1);
     const hit = [target, ...splash];
@@ -1043,8 +1321,50 @@ class CombatSim {
     // On-hit effects for every enemy hit (target and splash).
     if (ba?.onHitEffects?.length) this.fx({ kind: 'proc', src: e.id, tgt: target.id, label: e.def!.ability.label ?? '' });
     if (ba?.onHitEffects?.length) for (const o of hit) if (o.alive) this.applyEffects(e, TRIGGER_AB, ba.onHitEffects, o.id, 1, undefined);
+    // Bonus magic riders that are part of this same hit.
+    if (target.alive) {
+      const rain = this.rainBonus(e);
+      if (rain > 0) this.dealDamage(e, target, rain, 'magic', { direct: true, basic: true });
+      if (kit === 'arcaneBruiser' && this.shieldTotal(e) > 0)
+        this.dealDamage(e, target, this.kitFlat(e, 'bonusFlat') + this.kp(e, 'bonusMpRatio') * this.stat(e, 'magicPower'), 'magic', { direct: true, basic: true });
+      if (weapon === 'spike') this.dealDamage(e, target, this.kitFlat(e, 'spikeFlat') + this.kp(e, 'spikeMaxHpPct') * target.maxHp, 'magic', { direct: true, basic: true });
+      if (weapon === 'blade') this.dealDamage(e, target, this.kitFlat(e, 'bladeFlat') + this.kp(e, 'bladeApRatio') * ap, 'physical', { direct: true, basic: true });
+    }
+    // Light Slayer: a charged attack fires a light beam through the target.
+    let beamBehind: Ent | null = null;
+    let beamRaw = 0;
+    if (kit === 'lightSlayer' && e.ks.charges > 0 && target.alive) {
+      e.ks.charges -= 1;
+      beamRaw = this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap;
+      this.fx({ kind: 'bolt', src: e.id, tgt: target.id, style: 'beam' });
+      this.dealDamage(e, target, beamRaw, 'magic', { direct: true, basic: true });
+      const bh = behindHex(e.hex, target.hex);
+      const behind = bh ? this.ents.find((o) => o.alive && o.team !== e.team && hexKey(o.hex) === hexKey(bh)) : undefined;
+      if (behind) beamBehind = behind;
+    }
+    // Dark Slayer: every third consecutive attack on the same enemy fires a cursed dart.
+    if (kit === 'darkSlayer') {
+      if (e.ks.streakTarget !== target.id) {
+        e.ks.streakTarget = target.id;
+        e.ks.streak = 0;
+      }
+      e.ks.streak += 1;
+      if (e.ks.streak % this.kp(e, 'everyN') === 0 && target.alive) {
+        this.fx({ kind: 'bolt', src: e.id, tgt: target.id, style: 'dart' });
+        this.fx({ kind: 'cast', src: e.id, tgt: target.id, label: ab.label ?? ab.id, twice: false });
+        e.castCount += 1;
+        this.dealDamage(e, target, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'magic', { direct: true, ability: true });
+        this.applySilence(target, this.kp(e, 'silenceMs'));
+      }
+    }
     // Slayer: bonus true damage % of target Max Health, once per enemy per attack.
-    this.slayerBonus(e, target, shieldedBefore);
+    this.slayerBonus(e, target, shieldedBefore, convAmp);
+    if (beamBehind) {
+      const sb = this.shieldTotal(beamBehind) > 0;
+      this.fx({ kind: 'bolt', src: target.id, tgt: beamBehind.id, style: 'beam' });
+      this.dealDamage(e, beamBehind, beamRaw * this.kp(e, 'behindPct'), 'magic', { direct: true, basic: true });
+      this.slayerBonus(e, beamBehind, sb);
+    }
     // Electric Slayer: ricochets (each enemy hit gets the Slayer bonus once).
     if (kit === 'electricSlayer') this.ricochet(e, target, new Set(hit.map((o) => o.id)), ap);
     // Ice Slayer: every Nth attack throws an ice spear.
@@ -1055,6 +1375,19 @@ class CombatSim {
       this.kitDamage(e, target, this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * target.maxHp, 'magic');
       this.chillFor(e, target, this.kp(e, 'chillMs'));
     }
+    // Damage over time from attacks.
+    if (kit === 'metalBruiser' && target.alive) this.applyBleed(e, target);
+    if (kit === 'darkBruiser' && target.alive) this.applyPoison(e, target);
+    // Metal Bruiser (billhook active): also hit the enemy directly behind the target.
+    if (kit === 'metalBruiser' && this.t < e.ks.buffUntil) {
+      const bh = behindHex(e.hex, target.hex);
+      const behind = bh ? this.ents.find((o) => o.alive && o.team !== e.team && hexKey(o.hex) === hexKey(bh)) : undefined;
+      if (behind && hexDistance(e.hex, behind.hex) <= this.range(e)) {
+        this.fx({ kind: 'cells', src: e.id, cells: [{ ...target.hex }, { ...behind.hex }], style: 'thrust', ms: 300 });
+        this.dealDamage(e, behind, ap * this.kp(e, 'behindPct'), 'physical', { direct: true, basic: true });
+        if (behind.alive) this.applyBleed(e, behind);
+      }
+    }
     // Passive every-Nth-attack effects.
     if (ab.kind === 'passive' && ab.onEveryNthAttack && e.attackCount % ab.onEveryNthAttack.n === 0) {
       this.fx({ kind: 'cast', src: e.id, tgt: target.id, label: ab.label ?? ab.id, twice: false });
@@ -1064,15 +1397,28 @@ class CombatSim {
     void team;
   }
 
-  /** Slayer trait: bonus true damage equal to a % of the target's Max Health. */
-  private slayerBonus(e: Ent, target: Ent, shieldedBefore: boolean): void {
+  /**
+   * Slayer trait: bonus true damage equal to a % of the target's Max Health, once per distinct hit.
+   * Thorn plants use their owner's class. `amp` is Damage Amp that explicitly applies to it (Earth Slayer).
+   */
+  private slayerBonus(e: Ent, target: Ent, shieldedBefore: boolean, amp = 0): void {
     const tc = this.cfg.traits;
     const team = this.teams[e.team];
-    if (e.cls !== 'Slayer' || team.tiers.Slayer < 0 || !target.alive) return;
+    const owner = e.summon ? this.ents[e.summon.ownerId] : e;
+    if (owner.cls !== 'Slayer' || team.tiers.Slayer < 0 || !target.alive) return;
     const tier = team.tiers.Slayer;
     const top = tier === tc.Slayer.thresholds.length - 1;
-    const pct = top && shieldedBefore ? tc.Slayer.shieldedPctAtTop : tc.Slayer.pctMaxHp[tier];
-    this.dealDamage(e, target, target.maxHp * pct, 'true', { direct: true, noAmp: true });
+    let pct = top && shieldedBefore ? tc.Slayer.shieldedPctAtTop : tc.Slayer.pctMaxHp[tier];
+    if (!e.summon && e.def?.ability.kit === 'earthSlayer' && !e.def.placeholder) pct *= this.kp(e, 'slayerMult');
+    this.dealDamage(e, target, target.maxHp * pct, 'true', { direct: true, noAmp: true, trueAmp: amp });
+  }
+
+  /** An ability hit: kit damage plus the Slayer bonus once (for Slayers). */
+  private abilityHit(e: Ent, o: Ent, raw: number, type: DamageType, extra: { trueAmp?: number; crit?: boolean } = {}): number {
+    const shielded = this.shieldTotal(o) > 0;
+    const applied = this.kitDamage(e, o, raw, type, extra);
+    this.slayerBonus(e, o, shielded);
+    return applied;
   }
 
   /** Electric Slayer ricochet chain from the primary target. */
@@ -1108,7 +1454,7 @@ class CombatSim {
     const tg = ab.targeting ?? 'currentTarget';
     if (tg === 'bestAreaHex') e.abilityHex = null;
     if (tg === 'self' || tg === 'allAllies') return e.id;
-    const enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
+    const enemies = this.ents.filter((o) => o.alive && o.team !== e.team && !this.isPoly(o));
     if (tg === 'allEnemies') return enemies.length ? enemies[0].id : undefined;
     const inReach = enemies.filter((o) => hexDistance(e.hex, o.hex) <= reach);
     const byDist = (a: Ent, b: Ent): number => hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id;
@@ -1160,12 +1506,22 @@ class CombatSim {
     let effects = ab.effects;
     if (e.element === 'Electric' && team.thunderStruck && ab.electricEnhancedEffects) effects = ab.electricEnhancedEffects;
     e.castCount += 1;
-    const waterTier = e.element === 'Water' && !ab.kit ? team.tiers.Water : -1;
+    const waterTier = e.element === 'Water' ? team.tiers.Water : -1;
     this.fx({ kind: 'cast', src: e.id, tgt: targetId, label: ab.label ?? ab.id, twice: waterTier >= 0 });
-    if (ab.kit) {
+    let critRefund = false;
+    if (ab.kit && waterTier >= 0) {
+      // Water: cast twice at reduced effectiveness; the second cast picks its own target.
+      const eff = tc.Water.effectiveness[waterTier];
+      this.emit('cast', e.team, `${e.uid} casts ${ab.label ?? ab.id} twice (Water ${waterTier + 1}, ${Math.round(eff * 100)}% each)`);
+      this.kitCast(e, ab.kit, targetId, eff, 0);
+      if (e.alive) {
+        const second = this.kitTarget(e, ab, targetId) ?? targetId;
+        if (this.ents[second].alive) this.kitCast(e, ab.kit, second, eff, 1);
+      }
+    } else if (ab.kit) {
       const enhanced = e.element === 'Electric' && team.thunderStruck;
       this.emit('cast', e.team, `${e.uid} casts ${ab.label ?? ab.id}${enhanced ? ' (after Thunder)' : ''}`);
-      this.kitCast(e, ab.kit, targetId);
+      critRefund = !!this.kitCast(e, ab.kit, targetId);
     } else if (waterTier >= 0) {
       const eff = tc.Water.effectiveness[waterTier];
       const pairId = this.pairSeq++;
@@ -1189,6 +1545,10 @@ class CombatSim {
       }
     }
     e.cooldownReadyAt = this.t + this.repeatCooldown(e);
+    // Nature Assassin transforms once per combat.
+    if (ab.kit === 'natureAssassin') e.cooldownReadyAt = Infinity;
+    // Magma Bolt crit: 1.5 s off the cooldown that just started.
+    if (critRefund) e.cooldownReadyAt = Math.max(this.t, e.cooldownReadyAt - this.kp(e, 'critRefundMs'));
   }
 
   private applyEffects(e: Ent, ab: AbilityDef, effects: EffectDef[], targetId: number, eff: number, pairId: number | undefined, _fromZone = false): void {
@@ -1346,6 +1706,12 @@ class CombatSim {
     // Electric Tank: bonus Armor and Magic Resist while shielded.
     if ((s === 'armor' || s === 'magicResist') && e.def?.ability.kit === 'electricTank' && this.shieldTotal(e) > 0)
       base += this.kp(e, s === 'armor' ? 'shieldedArmor' : 'shieldedMr');
+    // Magma Bruiser Heat: % of level-scaled base Attack Power per stack.
+    if (s === 'attackPower' && e.ks.heat > 0 && this.kitOf(e) === 'magmaBruiser')
+      base += e.ks.heat * (this.kp(e, 'apPctBase') + this.kp(e, 'apPctPerLevel') * e.level) * e.def!.attackPower * levelMultiplier(e.level);
+    // Earth Tank: fortified while its shield holds after two different enemies hit it.
+    if ((s === 'armor' || s === 'magicResist') && e.ks.fortified && this.kitOf(e) === 'earthTank' && this.ownShieldUp(e))
+      base += this.kp(e, s === 'armor' ? 'armor' : 'magicResist');
     base *= 1 + this.buffSum(e, 'percent', s);
     if (s === 'magicResist') {
       const team = this.teams[e.team];
@@ -1357,13 +1723,9 @@ class CombatSim {
 
   private attackSpeed(e: Ent): number {
     const tc = this.cfg.traits;
-    const team = this.teams[e.team];
-    let bonus = statMod(e.mods, 'percent', 'attackSpeed') + this.buffSum(e, 'percent', 'attackSpeed');
-    if (team.tiers.Wind >= 0 && team.windStacks > 0) {
-      const per = tc.Wind.attackSpeedPerStack[team.tiers.Wind] * team.windStacks;
-      bonus += e.element === 'Wind' ? per : per * tc.Wind.otherAllyShare;
-    }
-    let as = e.attackSpeed * (1 + bonus);
+    const bonus = this.attackSpeedBonus(e);
+    // Earth Slayer: positive bonus Attack Speed becomes Damage Amp instead (slows still count).
+    let as = e.attackSpeed * (1 + (this.kitOf(e) === 'earthSlayer' ? Math.min(0, bonus) : bonus));
     if (this.t < e.chillUntil) {
       const iceTeam = this.teams[1 - e.team];
       as *= 1 - tc.Ice.attackSpeedSlow[Math.max(0, iceTeam.iceTier)];
@@ -1416,15 +1778,30 @@ class CombatSim {
     tgt: Ent,
     raw: number,
     type: DamageType,
-    o: { direct: boolean; basic?: boolean; ability?: boolean; noAmp?: boolean; ignite?: boolean; armorPen?: number },
+    o: {
+      direct: boolean;
+      basic?: boolean;
+      ability?: boolean;
+      noAmp?: boolean;
+      ignite?: boolean;
+      armorPen?: number;
+      /** Extra Damage Amp for this hit only (Earth Slayer conversion). */
+      extraAmp?: number;
+      crit?: boolean;
+      /** Damage Amp that explicitly applies to this True Damage (general amp never does). */
+      trueAmp?: number;
+    },
   ): number {
     if (!tgt.alive || raw <= 0) return 0;
     if (this.t < tgt.immuneUntil) return 0;
     const tc = this.cfg.traits;
     const tgtTeam = this.teams[tgt.team];
     let dmg = raw;
-    // 1. Amplification (additive): Champion, Magma, Light, Assassin, item modifiers.
-    if (src && !o.noAmp && !src.statue) {
+    // 1. Amplification (additive): Champion, Magma, Light, Assassin, item modifiers. Physical and magic only;
+    //    True Damage takes only amp explicitly given to it.
+    if (type === 'true') {
+      if (o.trueAmp) dmg *= 1 + o.trueAmp;
+    } else if (src && !o.noAmp && !src.statue) {
       const srcTeam = this.teams[src.team];
       let amp = src.staticAmp + statMod(src.mods, 'flat', 'damageAmp') + this.buffSum(src, 'flat', 'damageAmp');
       if (this.t < src.lightAmpUntil && srcTeam.lightTier >= 0) amp += tc.Light.amp[srcTeam.lightTier];
@@ -1432,13 +1809,15 @@ class CombatSim {
         const at = srcTeam.tiers.Assassin;
         if (tgt.hp / tgt.maxHp < tc.Assassin.belowHp[at]) amp += tc.Assassin.amp[at];
       }
-      dmg *= 1 + amp;
+      dmg *= 1 + amp + (o.extraAmp ?? 0);
       // 2. Chill reduces physical damage dealt.
       if (type === 'physical' && this.t < src.chillUntil) {
         const iceTeam = this.teams[1 - src.team];
         dmg *= 1 - tc.Ice.physicalReduction[Math.max(0, iceTeam.iceTier)];
       }
     }
+    // Vulnerability (Nature Caster poison): more damage from all sources.
+    if (this.t < tgt.vulnUntil) dmg *= 1 + tgt.vulnPct;
     const preMitigation = dmg;
     // 3. Armor / Magic Resist.
     if (type === 'physical') dmg *= 100 / (this.stat(tgt, 'armor') * (1 - (o.armorPen ?? 0)) + 100);
@@ -1454,6 +1833,24 @@ class CombatSim {
         dr = tc.Tank.adjacentDr[tt];
       dmg *= 1 - dr;
     }
+    // Nature Tank: its own Damage Reduction multiplies with the Tank trait.
+    if (type !== 'true' && tgt.ks.dr > 0) dmg *= 1 - tgt.ks.dr;
+    // Earth Tank: remember who hit it while its shield is up.
+    if (src && src.team !== tgt.team && this.kitOf(tgt) === 'earthTank' && this.ownShieldUp(tgt)) {
+      tgt.ks.hitters.add(src.id);
+      if (tgt.ks.hitters.size >= 2 && !tgt.ks.fortified) {
+        tgt.ks.fortified = true;
+        this.fx({ kind: 'buff', tgt: tgt.id, ms: 400, ignite: false });
+      }
+    }
+    // Metal Tank cage: absorbs a share of damage after mitigation for allies inside.
+    for (const c of this.cages) {
+      if (c.team !== tgt.team || this.t >= c.end || c.absorbed >= c.capacity || hexDistance(c.center, tgt.hex) > c.radius) continue;
+      const take = Math.min(dmg * c.absorbPct, c.capacity - c.absorbed);
+      c.absorbed += take;
+      dmg -= take;
+      break;
+    }
     // Metal: track magic damage prevented by this unit's own Magic Resist.
     if (type === 'magic' && tgt.element === 'Metal' && tgtTeam.metalActive) {
       const mr = this.stat(tgt, 'magicResist');
@@ -1462,6 +1859,7 @@ class CombatSim {
     }
     // 5. Shields absorb first (soonest-expiring first), then Health.
     const reactive = dmg > 0 ? tgt.shields.filter((sh) => sh.onDamaged && sh.amount > 0 && sh.expiresAt > this.t) : [];
+    const breakable = dmg > 0 ? tgt.shields.filter((sh) => sh.onBreak && sh.amount > 0 && sh.expiresAt > this.t) : [];
     let remaining = dmg;
     let absorbed = 0;
     tgt.shields.sort((a, b) => a.expiresAt - b.expiresAt);
@@ -1497,8 +1895,18 @@ class CombatSim {
     }
     const applied = absorbed + hpLost;
     if (src) src.damageDealt += applied;
+    if (src && type === 'magic') src.magicDealt += applied;
     if (applied > 0)
-      this.fx({ kind: 'hit', src: src?.id ?? -1, tgt: tgt.id, amount: applied, absorbed, dmg: type, tag: o.ignite ? 'ignite' : o.basic ? 'basic' : o.ability ? 'ability' : 'other' });
+      this.fx({
+        kind: 'hit',
+        src: src?.id ?? -1,
+        tgt: tgt.id,
+        amount: applied,
+        absorbed,
+        dmg: type,
+        tag: o.ignite ? 'ignite' : o.basic ? 'basic' : o.ability ? 'ability' : 'other',
+        ...(o.crit ? { crit: true } : {}),
+      });
     // Reactive shields (e.g. Fire Tank waves): taking damage while shielded, including the breaking hit.
     for (const sh of reactive) {
       if (this.t >= (sh.nextReactAt ?? -Infinity) && (tgt.alive || died)) {
@@ -1515,10 +1923,10 @@ class CombatSim {
       const ls = this.lifesteal(src, tgt);
       if (ls > 0) this.heal(src, src, applied * ls, { lifesteal: true });
     }
-    if (died) {
-      this.kill(tgt, src, false);
-      return applied;
-    }
+    if (died) this.kill(tgt, src, false);
+    // Shields with a break reaction (Light Tank aegis).
+    for (const sh of breakable) if (sh.amount <= 0 && sh.onBreak) sh.onBreak(src, tgt);
+    if (died) return applied;
     // 7. Dark direct-hit effects: mark, then execute.
     if (src && o.direct && src.element === 'Dark' && tgt.alive && !tgt.statue) {
       const st = this.teams[src.team];
@@ -1542,7 +1950,12 @@ class CombatSim {
     this.occ.delete(hexKey(tgt.hex));
     this.fx({ kind: 'death', tgt: tgt.id, execute: execution, at: { ...tgt.hex } });
     this.emit('death', tgt.team, `${tgt.uid} ${execution ? 'executed' : 'dies'}${src ? ` (by ${src.uid})` : ''}`);
+    // Skeleton kills count for their necromancer (Dark rewards).
+    if (src?.summon) src = this.ents[src.summon.ownerId];
     const srcTeam = src ? this.teams[src.team] : null;
+    // Corpses the enemy team's Dark Caster can raise skeletons from.
+    if (!tgt.statue && !tgt.summon) this.corpses.push({ hex: { ...tgt.hex }, team: (1 - tgt.team) as 0 | 1, used: false });
+    tgt.dots.clear();
     // Dark: first kill adds a point; kills refund cooldown.
     if (src && srcTeam && src.element === 'Dark' && !tgt.statue) {
       if (!src.darkKilled) {
@@ -1586,7 +1999,7 @@ class CombatSim {
       }
     }
     // Ice Tank: explode on death.
-    if (tgt.def?.ability.kit === 'iceTank' && !tgt.def.placeholder) this.iceTankExplosion(tgt);
+    if (this.kitOf(tgt) === 'iceTank') this.iceTankExplosion(tgt);
   }
 
   private heal(src: Ent, tgt: Ent, amount: number, o: { regen?: boolean; lifesteal?: boolean } = {}): number {
@@ -1596,9 +2009,11 @@ class CombatSim {
     let mult = 1;
     if (team.tiers.Nature >= 3) mult += tc.Nature.healingReceived;
     if (tgt.element === 'Light' && team.lightTier >= 0) mult += tc.Light.healShieldBonus[team.lightTier];
+    if (this.kitOf(tgt) === 'natureBruiser') mult += this.kp(tgt, 'healingReceived');
     if (this.t < tgt.healReductionUntil) mult *= 1 - tgt.healReductionPct;
     const eff = Math.min(amount * mult, tgt.maxHp - tgt.hp);
     if (eff <= 0) return 0;
+    if (!o.regen && !o.lifesteal && src !== tgt) this.lightCharge(tgt);
     tgt.hp += eff;
     src.healingDone += eff;
     if (!o.regen) this.fx({ kind: 'heal', tgt: tgt.id, amount: eff });
@@ -1626,9 +2041,16 @@ class CombatSim {
       sh = { amount: amt, expiresAt, pairId };
       tgt.shields.push(sh);
     }
-    this.fx({ kind: 'shield', tgt: tgt.id, amount: amt, ms: durationMs });
+    this.fx({ kind: 'shield', tgt: tgt.id, amount: amt, ms: Number.isFinite(durationMs) ? durationMs : 0 });
+    if (src !== tgt) this.lightCharge(tgt);
     this.lightTrigger(tgt);
     return sh;
+  }
+
+  /** Light Slayer: another ally healed or shielded it. */
+  private lightCharge(e: Ent): void {
+    if (this.kitOf(e) !== 'lightSlayer') return;
+    e.ks.charges = Math.min(this.kp(e, 'maxCharges'), e.ks.charges + 1);
   }
 
   private lightTrigger(e: Ent): void {
@@ -1674,6 +2096,7 @@ class CombatSim {
   private applyTaunt(e: Ent, by: Ent, ms: number): void {
     if (!e.alive || e.statue) return;
     e.tauntBy = by.id;
+    e.tauntSoft = false;
     e.tauntUntil = Math.max(this.t < e.tauntUntil && e.tauntBy === by.id ? e.tauntUntil : 0, this.t + ms);
     this.fx({ kind: 'status', tgt: e.id, status: 'taunt', ms });
   }
@@ -1781,7 +2204,117 @@ class CombatSim {
     }
   }
 
-  // ---------------------------------------------------------------- scripted kits (Electric, Wind, Ice)
+  // ---------------------------------------------------------------- statuses and helpers for the newer kits
+
+  /** The unit's scripted kit (none for placeholders, statues and summons). */
+  private kitOf(e: Ent): KitId | undefined {
+    return e.def && !e.def.placeholder && !e.summon ? e.def.ability.kit : undefined;
+  }
+
+  private isPoly(o: Ent): boolean {
+    return this.t < o.polyUntil;
+  }
+
+  /** Class targeting priority (lower = preferred on distance ties). Statues count as Tanks; summons come last. */
+  private prio(o: Ent): number {
+    const pr = this.cfg.traits.classTargetPriority;
+    if (o.statue) return pr.Tank;
+    if (o.summon || !o.cls) return pr.Assassin + 1;
+    return pr[o.cls];
+  }
+
+  /** Current basic attack range (Metal Bruiser billhook, Arcane Bruiser while shielded). */
+  private range(e: Ent): number {
+    let r = e.range;
+    const kit = this.kitOf(e);
+    if (kit === 'metalBruiser' && this.t < e.ks.buffUntil) r += this.kp(e, 'bonusRange');
+    if (kit === 'arcaneBruiser' && this.shieldTotal(e) > 0) r += this.kp(e, 'bonusRange');
+    return r;
+  }
+
+  /** Strongest Water Caster rain bonus for basic attacks of a unit standing in an allied rain zone. */
+  private rainBonus(e: Ent): number {
+    let b = 0;
+    for (const z of this.rain) if (z.team === e.team && this.t < z.end && hexDistance(z.center, e.hex) <= z.radius) b = Math.max(b, z.bonus);
+    return b;
+  }
+
+  private applySilence(o: Ent, ms: number): void {
+    if (!o.alive || o.statue) return;
+    o.silenceUntil = Math.max(o.silenceUntil, this.t + ms);
+    this.fx({ kind: 'status', tgt: o.id, status: 'silence', ms });
+  }
+
+  private applyPolymorph(o: Ent, ms: number): void {
+    if (!o.alive || o.statue) return;
+    o.polyUntil = Math.max(o.polyUntil, this.t + ms);
+    o.cast = null;
+    o.move = null;
+    this.fx({ kind: 'status', tgt: o.id, status: 'polymorph', ms });
+  }
+
+  /** One damage-over-time per source per target; reapplying refreshes the duration and keeps the tick schedule. */
+  private addDot(src: Ent, o: Ent, kind: 'bleed' | 'poison', type: DamageType, perTick: number, tickMs: number, durMs: number): void {
+    if (!o.alive || o.statue || perTick <= 0) return;
+    const key = `${kind}:${src.id}`;
+    const d = o.dots.get(key);
+    if (d && d.nextTick <= d.until) {
+      d.until = this.t + durMs;
+      d.perTick = perTick;
+    } else o.dots.set(key, { kind, srcId: src.id, type, perTick, tickMs, nextTick: this.t + tickMs, until: this.t + durMs });
+    this.fx({ kind: 'status', tgt: o.id, status: kind, ms: durMs });
+  }
+
+  /** Metal Bruiser Bleed: (4 + Level / 2)% of the target's Max Health as physical damage over 4 s. */
+  private applyBleed(e: Ent, o: Ent): void {
+    const dur = this.kp(e, 'bleedMs');
+    const tick = this.kp(e, 'bleedTickMs');
+    const total = (this.kp(e, 'bleedPctBase') + this.kp(e, 'bleedPctPerLevel') * e.level) * o.maxHp;
+    this.addDot(e, o, 'bleed', 'physical', total / Math.max(1, Math.round(dur / tick)), tick, dur);
+  }
+
+  /** Dark Bruiser Poison: magic damage every second for 4 s. */
+  private applyPoison(e: Ent, o: Ent): void {
+    const tick = this.kp(e, 'poisonTickMs');
+    const perSec = this.kitFlat(e, 'poisonFlat') + this.kp(e, 'poisonMaxHpPct') * o.maxHp;
+    this.addDot(e, o, 'poison', 'magic', (perSec * tick) / 1000, tick, this.kp(e, 'poisonMs'));
+  }
+
+  /** Remaining scheduled damage of a dot. */
+  private dotRemaining(d: Dot): number {
+    if (d.nextTick > d.until) return 0;
+    return (Math.floor((d.until - d.nextTick) / d.tickMs) + 1) * d.perTick;
+  }
+
+  /** Bonus Attack Speed (as a fraction) from items, buffs, Wind, Heat and plant growth. */
+  private attackSpeedBonus(e: Ent): number {
+    const tc = this.cfg.traits;
+    const team = this.teams[e.team];
+    let bonus = statMod(e.mods, 'percent', 'attackSpeed') + this.buffSum(e, 'percent', 'attackSpeed');
+    if (team.tiers.Wind >= 0 && team.windStacks > 0) {
+      const per = tc.Wind.attackSpeedPerStack[team.tiers.Wind] * team.windStacks;
+      bonus += e.element === 'Wind' ? per : per * tc.Wind.otherAllyShare;
+    }
+    if (this.kitOf(e) === 'magmaBruiser') bonus += e.ks.heat * this.kp(e, 'attackSpeed');
+    if (e.summon?.kind === 'plant') bonus += this.ents[e.summon.ownerId].ks.plantBonus;
+    return bonus;
+  }
+
+  /** Repeat `fn` every `ms` while `e` lives (first run after `firstMs`). */
+  private every(e: Ent, firstMs: number, ms: number, fn: () => void): void {
+    this.later(firstMs, () => {
+      if (!e.alive) return;
+      fn();
+      this.every(e, ms, ms, fn);
+    });
+  }
+
+  private ownShieldUp(e: Ent): boolean {
+    const sh = e.ks.ownShield;
+    return !!sh && sh.amount > 0 && sh.expiresAt > this.t && e.shields.includes(sh);
+  }
+
+  // ---------------------------------------------------------------- scripted kits
 
   private kp(e: Ent, name: string): number {
     return e.def!.ability.params![name];
@@ -1812,8 +2345,8 @@ class CombatSim {
   }
 
   /** Ability damage from a kit. Ice 5: ability damage from Ice units also applies Chill. */
-  private kitDamage(e: Ent, o: Ent, raw: number, type: DamageType): number {
-    const applied = this.dealDamage(e, o, raw, type, { direct: true, ability: true });
+  private kitDamage(e: Ent, o: Ent, raw: number, type: DamageType, extra: { trueAmp?: number; crit?: boolean } = {}): number {
+    const applied = this.dealDamage(e, o, raw, type, { direct: true, ability: true, ...extra });
     const team = this.teams[e.team];
     if (e.element === 'Ice' && team.iceTier >= this.cfg.traits.Ice.damageAppliesChillAtTier && o.alive) this.applyChill(e, o, 1);
     return applied;
@@ -1828,10 +2361,13 @@ class CombatSim {
   }
 
   /** Whether a kit ability may start now, and its primary target id. */
-  private kitTarget(e: Ent, ab: AbilityDef): number | undefined {
+  private kitTarget(e: Ent, ab: AbilityDef, avoid = -1): number | undefined {
     const team = this.teams[e.team];
     const enemies = this.enemiesOf(e);
-    const units = enemies.filter((o) => !o.statue);
+    const units = enemies.filter((o) => !o.statue && !this.isPoly(o));
+    // Targeted abilities skip Polymorphed enemies.
+    const tg = enemies.filter((o) => !this.isPoly(o));
+    const tu = units;
     const within = (list: Ent[], r: number, from: Hex = e.hex) => list.filter((o) => hexDistance(from, o.hex) <= r);
     const nearest = (list: Ent[], from: Hex = e.hex) => list.sort((a, b) => hexDistance(from, a.hex) - hexDistance(from, b.hex) || a.id - b.id)[0];
     switch (ab.kit) {
@@ -1869,12 +2405,135 @@ class CombatSim {
         );
         return allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0]?.id;
       }
+      // ---- Water
+      case 'waterAssassin': {
+        if ((e.ks.casts + 1) % this.kp(e, 'everyN') === 0)
+          return tu.sort((a, b) => hexDistance(e.hex, b.hex) - hexDistance(e.hex, a.hex) || a.id - b.id)[0]?.id;
+        return nearest(within(tu, this.kp(e, 'reach')))?.id;
+      }
+      case 'waterBruiser': {
+        const list = within(tg, this.kp(e, 'reach'));
+        const other = list.filter((o) => o.id !== avoid);
+        return nearest(other.length ? other : list)?.id;
+      }
+      case 'waterCaster': {
+        if (!enemies.length) return undefined;
+        const r = this.kp(e, 'radius');
+        // The second Water cast prefers allies outside the first zone.
+        const prev = avoid >= 0 ? [...this.rain].reverse().find((z) => z.srcId === e.id && z.end > this.t) : undefined;
+        const allies = this.ents.filter((o) => o.alive && o.team === e.team && !o.statue && !(prev && hexDistance(prev.center, o.hex) <= prev.radius));
+        let best: { h: Hex; n: number; d: number } | null = null;
+        for (const h of this.cellsWithin(e.hex, this.kp(e, 'reach'))) {
+          const n = allies.filter((o) => hexDistance(h, o.hex) <= r).length;
+          const d = hexDistance(e.hex, h);
+          if (!best || n > best.n || (n === best.n && d < best.d)) best = { h, n, d };
+        }
+        e.abilityHex = best ? best.h : { ...e.hex };
+        return e.id;
+      }
+      case 'waterSlayer':
+        return this.bestLine(e, this.kp(e, 'length')).hits.length ? e.id : undefined;
+      case 'waterTank':
+        return within(enemies, this.kp(e, 'reach')).length ? e.id : undefined;
+      // ---- Nature
+      case 'natureAssassin':
+        return tu.sort((a, b) => b.damageDealt - a.damageDealt || hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id)[0]?.id;
+      case 'natureBruiser':
+      case 'natureTank':
+      case 'earthSlayer':
+      case 'earthTank':
+      case 'magmaTank':
+      case 'metalBruiser':
+      case 'metalTank':
+      case 'arcaneBruiser':
+      case 'lightSlayer':
+      case 'lightTank':
+      case 'darkTank':
+        return enemies.length ? e.id : undefined;
+      case 'natureCaster':
+        return within(tu, this.kp(e, 'reach')).sort((a, b) => b.hp - a.hp || a.id - b.id)[0]?.id;
+      case 'natureSlayer':
+        return enemies.length && (this.plantsOf(e).length >= this.kp(e, 'maxPlants') || this.plantHex(e)) ? e.id : undefined;
+      // ---- Earth
+      case 'earthAssassin': {
+        const reach = this.reachable(e, this.kp(e, 'steps'));
+        const ok = within(tu, this.kp(e, 'reach')).filter((o) => this.chargeHex(e, o, reach));
+        return ok.sort((a, b) => b.damageDealt - a.damageDealt || hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id)[0]?.id;
+      }
+      case 'earthCaster':
+        return within(enemies, this.kp(e, 'radius')).length ? e.id : undefined;
+      // ---- Magma
+      case 'magmaAssassin':
+        return within(tu, this.kp(e, 'reach')).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0]?.id;
+      case 'magmaCaster':
+        return this.pickAbilityTarget(e, { ...ab, targeting: 'bestAreaHex', areaRadius: this.kp(e, 'radius'), reach: this.kp(e, 'reach') });
+      case 'magmaSlayer':
+      case 'lightBruiser':
+      case 'darkBruiser':
+        return nearest(within(tg, this.kp(e, 'reach')))?.id;
+      // ---- Metal
+      case 'metalAssassin':
+        return within(tu, this.kp(e, 'reach'))
+          .filter((o) => this.besideOk(e, o))
+          .sort((a, b) => b.magicDealt - a.magicDealt || hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id)[0]?.id;
+      case 'metalCaster':
+        return this.bestCone(e, this.kp(e, 'length')).hits.length ? e.id : undefined;
+      // ---- Arcane
+      case 'arcaneAssassin': {
+        const ok = within(tu, this.kp(e, 'reach')).filter((o) => this.besideOk(e, o));
+        const iso = (o: Ent) => (this.isolated(o) ? 0 : 1);
+        return ok.sort((a, b) => iso(a) - iso(b) || hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id)[0]?.id;
+      }
+      case 'arcaneCaster': {
+        const seen = (o: Ent) => (e.ks.polymorphed.has(o.id) ? 1 : 0);
+        return within(tu, this.kp(e, 'reach')).sort(
+          (a, b) => seen(a) - seen(b) || b.damageDealt - a.damageDealt || hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id,
+        )[0]?.id;
+      }
+      case 'arcaneSlayer':
+        return within(tg, this.kp(e, 'reach')).length ? e.id : undefined;
+      case 'arcaneTank': {
+        if (!enemies.length) return undefined;
+        const threats = this.enemiesOf(e, true);
+        const ally = this.ents
+          .filter(
+            (o) =>
+              o.alive && o.team === e.team && o !== e && !o.statue && !o.summon && hexDistance(e.hex, o.hex) <= this.kp(e, 'reach') &&
+              o.hp / o.maxHp < this.kp(e, 'belowHp') && threats.some((x) => hexDistance(x.hex, o.hex) <= this.range(x)),
+          )
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0];
+        return (ally ?? e).id;
+      }
+      // ---- Light
+      case 'lightAssassin': {
+        const ok = within(tu, this.kp(e, 'reach')).filter((o) => this.besideOk(e, o));
+        // Prefer the enemy attacking the ally with the lowest Health percentage.
+        const victimPct = (o: Ent) => {
+          const v = o.targetId >= 0 ? this.ents[o.targetId] : null;
+          return v && v.alive && v.team === e.team && !v.statue ? v.hp / v.maxHp : 2;
+        };
+        return ok.sort((a, b) => victimPct(a) - victimPct(b) || hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id)[0]?.id;
+      }
+      case 'lightCaster': {
+        const hurt = this.woundedAllies(e, e.hex, this.kp(e, 'reach'), new Set())[0];
+        return hurt ? hurt.id : nearest(within(tg, this.kp(e, 'reach')))?.id;
+      }
+      // ---- Dark
+      case 'darkAssassin':
+        return within(tu, this.kp(e, 'reach'))
+          .filter((o) => this.besideOk(e, o))
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0]?.id;
+      case 'darkCaster':
+        return this.raiseSpot(e) ? e.id : nearest(within(tg, this.kp(e, 'reach')))?.id;
     }
     return undefined;
   }
 
-  private kitCast(e: Ent, kit: KitId, targetId: number): void {
+  /** Resolve one cast of a kit. Returns true when a Magma Bolt crit should shorten the cooldown. */
+  private kitCast(e: Ent, kit: KitId, targetId: number, eff = 1, rep = 0): boolean | void {
     const team = this.teams[e.team];
+    e.ks.casts += 1;
+    void rep;
     const tgt = this.ents[targetId];
     const ap = this.stat(e, 'attackPower');
     const mp = this.stat(e, 'magicPower');
@@ -2051,7 +2710,721 @@ class CombatSim {
       case 'electricSlayer':
       case 'iceSlayer':
         return; // passives
+      // ---------------------------------------------------------------- Water
+      case 'waterAssassin': {
+        if (!tgt.alive) return;
+        const empowered = e.ks.casts % this.kp(e, 'everyN') === 0;
+        const k = eff * (empowered ? 1 + this.kp(e, 'empowerPct') : 1);
+        const start = { ...e.hex };
+        const d = hexDistance(start, tgt.hex);
+        const dest =
+          this.t >= e.rootUntil
+            ? this.openNeighbors(tgt.hex)
+                .filter((h) => hexDistance(start, h) > d)
+                .sort((a, b) => hexDistance(start, b) - hexDistance(start, a) || a.row - b.row || a.col - b.col)[0]
+            : undefined;
+        this.fx({ kind: 'cells', src: e.id, cells: [{ ...tgt.hex }, ...(dest ? [{ ...dest }] : [])], style: 'thrust', ms: 350 });
+        if (dest) {
+          this.moveTo(e, dest);
+          this.fx({ kind: 'dash', src: e.id, from: start, to: { ...dest } });
+        }
+        this.kitDamage(e, tgt, (this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap) * k, 'physical');
+        this.kitDamage(e, tgt, (this.kitFlat(e, 'magicFlat') + this.kp(e, 'mpRatio') * mp) * k, 'magic');
+        this.lockTarget(e, tgt);
+        return;
+      }
+      case 'waterBruiser': {
+        if (!tgt.alive) return;
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'water' });
+        this.kitDamage(e, tgt, (this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap) * eff, 'physical');
+        if (tgt.alive && !tgt.statue) {
+          for (let i = 0; i < this.kp(e, 'pull'); i++) {
+            const cur = hexDistance(e.hex, tgt.hex);
+            const to = this.openNeighbors(tgt.hex)
+              .filter((h) => hexDistance(e.hex, h) < cur)
+              .sort((a, b) => hexDistance(e.hex, a) - hexDistance(e.hex, b) || a.row - b.row || a.col - b.col)[0];
+            if (!to) break;
+            const from = { ...tgt.hex };
+            this.moveTo(tgt, to);
+            this.fx({ kind: 'knockback', tgt: tgt.id, from, to: { ...to } });
+          }
+        }
+        return;
+      }
+      case 'waterCaster': {
+        const c = { ...(e.abilityHex ?? e.hex) };
+        const dur = this.kp(e, 'durationMs');
+        const tick = this.kp(e, 'tickMs');
+        const z: RainZone = {
+          team: e.team,
+          srcId: e.id,
+          center: c,
+          radius: this.kp(e, 'radius'),
+          end: this.t + dur,
+          nextTick: this.t + tick,
+          ticksLeft: Math.max(0, Math.round(dur / tick) - 1),
+          heal: (this.kitFlat(e, 'healFlat') + this.kp(e, 'healMpRatio') * mp) * eff,
+          bonus: (this.kitFlat(e, 'bonusFlat') + this.kp(e, 'bonusMpRatio') * mp) * eff,
+          tickMs: tick,
+        };
+        this.rain.push(z);
+        this.fx({ kind: 'field', src: e.id, center: c, radius: z.radius, ms: dur, style: 'rain' });
+        for (const o of this.ents) if (o.alive && o.team === e.team && !o.statue && hexDistance(c, o.hex) <= z.radius) this.heal(e, o, z.heal);
+        return;
+      }
+      case 'waterSlayer': {
+        const { cells, hits } = this.bestLine(e, this.kp(e, 'length'));
+        this.fx({ kind: 'cells', src: e.id, cells, style: 'thrust', ms: 350 });
+        for (const o of hits) this.abilityHit(e, o, (this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * o.maxHp) * eff, 'true');
+        return;
+      }
+      case 'waterTank': {
+        const n = this.kp(e, e.ks.casts % this.kp(e, 'everyN') === 0 ? 'bigMarks' : 'marks');
+        const r = this.kp(e, 'radius');
+        const foes = this.enemiesOf(e, true);
+        const covered = new Set<number>();
+        const marks: Hex[] = [];
+        const options = this.cellsWithin(e.hex, this.kp(e, 'reach'));
+        for (let i = 0; i < n; i++) {
+          // Most newly covered enemies, then most enemies overall, then closest.
+          let best: { h: Hex; gain: number; all: number; d: number } | null = null;
+          for (const h of options) {
+            if (marks.some((m) => hexKey(m) === hexKey(h))) continue;
+            const near = foes.filter((o) => hexDistance(h, o.hex) <= r);
+            const gain = near.filter((o) => !covered.has(o.id)).length;
+            const all = near.length;
+            const d = hexDistance(e.hex, h);
+            if (!best || gain > best.gain || (gain === best.gain && (all > best.all || (all === best.all && d < best.d)))) best = { h, gain, all, d };
+          }
+          if (!best) break;
+          marks.push(best.h);
+          for (const o of foes) if (hexDistance(best.h, o.hex) <= r) covered.add(o.id);
+        }
+        const delay = this.kp(e, 'delayMs');
+        const raw = (this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp) * eff;
+        const stun = this.kp(e, 'stunMs') * eff;
+        this.fx({ kind: 'cells', src: e.id, cells: marks.map((m) => ({ ...m })), style: 'mark', ms: delay });
+        this.later(delay, () => {
+          const blast = new Map<string, Hex>();
+          for (const m of marks) for (const h of this.cellsWithin(m, r)) blast.set(hexKey(h), h);
+          this.fx({ kind: 'cells', src: e.id, cells: [...blast.values()], style: 'blast', ms: 450 });
+          // Each enemy is hit once per cast, however many blasts overlap it.
+          const hit = this.enemiesOf(e).filter((o) => marks.some((m) => hexDistance(m, o.hex) <= r));
+          for (const o of hit) {
+            this.kitDamage(e, o, raw, 'magic');
+            this.applyStun(o, stun);
+          }
+        });
+        return;
+      }
+      // ---------------------------------------------------------------- Nature
+      case 'natureAssassin': {
+        if (!tgt.alive) return;
+        e.ks.transformed = true;
+        e.ks.preyId = tgt.id;
+        e.form = 'cougar';
+        e.formUntil = Infinity;
+        this.fx({ kind: 'form', tgt: e.id, form: 'cougar', ms: 0 });
+        if (this.t >= e.rootUntil) {
+          const start = { ...e.hex };
+          const bh = behindHex(start, tgt.hex);
+          let dest = bh && inBoard(bh, this.cfg.board.cols, this.cfg.board.rows) && !this.occ.has(hexKey(bh)) ? bh : null;
+          if (!dest) dest = this.openNeighbors(tgt.hex).sort((a, b) => hexDistance(start, a) - hexDistance(start, b) || a.row - b.row || a.col - b.col)[0] ?? null;
+          if (dest && hexDistance(start, tgt.hex) > 1) {
+            this.moveTo(e, dest);
+            this.fx({ kind: 'dash', src: e.id, from: start, to: { ...dest } });
+          }
+        }
+        this.lockTarget(e, tgt);
+        return;
+      }
+      case 'natureBruiser':
+        e.form = 'boar';
+        e.formUntil = this.t + 900;
+        this.fx({ kind: 'form', tgt: e.id, form: 'boar', ms: 900 });
+        this.heal(e, e, e.maxHp * (this.kp(e, 'healPctBase') + this.kp(e, 'healPctPerLevel') * e.level));
+        return;
+      case 'natureCaster': {
+        if (!tgt.alive) return;
+        const dur = this.kp(e, 'durationMs');
+        const tick = this.kp(e, 'tickMs');
+        tgt.vulnUntil = Math.max(tgt.vulnUntil, this.t + dur);
+        tgt.vulnPct = Math.max(this.t < tgt.vulnUntil ? tgt.vulnPct : 0, this.kp(e, 'vulnerable'));
+        const key = `${e.id}:${tgt.id}`;
+        const gen = (this.venomGen.get(key) ?? 0) + 1;
+        this.venomGen.set(key, gen);
+        e.form = 'serpent';
+        e.formUntil = this.t + 900;
+        this.fx({ kind: 'form', tgt: e.id, form: 'serpent', ms: 900 });
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'dart' });
+        this.fx({ kind: 'status', tgt: tgt.id, status: 'poison', ms: dur });
+        const raw = this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp;
+        this.kitDamage(e, tgt, raw, 'magic');
+        // A refresh restarts the schedule: older ticks stop.
+        for (let i = 1; i * tick < dur; i++)
+          this.later(i * tick, () => {
+            if (this.venomGen.get(key) === gen && tgt.alive) this.kitDamage(e, tgt, raw, 'magic');
+          });
+        return;
+      }
+      case 'natureSlayer': {
+        const plants = this.plantsOf(e);
+        if (plants.length >= this.kp(e, 'maxPlants')) {
+          e.ks.plantBonus += this.kp(e, 'plantAttackSpeedBonus');
+          for (const p of plants) this.fx({ kind: 'buff', tgt: p.id, ms: 600, ignite: false });
+          return;
+        }
+        const h = this.plantHex(e);
+        if (!h) return;
+        this.spawnSummon(e, 'plant', h, {
+          hp: this.kp(e, 'hpPct') * e.maxHp,
+          ap: this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap,
+          attackSpeed: this.kp(e, 'attackSpeed'),
+          range: this.kp(e, 'range'),
+          until: Infinity,
+          label: 'Thorn Plant',
+        });
+        return;
+      }
+      case 'natureTank': {
+        const ms = this.kp(e, 'tauntMs');
+        e.form = 'bear';
+        e.formUntil = this.t + ms;
+        this.fx({ kind: 'form', tgt: e.id, form: 'bear', ms });
+        this.fx({ kind: 'wave', src: e.id, radius: 2 });
+        for (const o of this.enemiesOf(e, true)) {
+          this.applyTaunt(o, e, ms);
+          o.tauntSoft = true;
+        }
+        e.ks.dr = Math.min(this.kp(e, 'drCap'), e.ks.dr + this.kp(e, 'drBase') + this.kp(e, 'drPerLevel') * e.level);
+        return;
+      }
+      // ---------------------------------------------------------------- Earth
+      case 'earthAssassin': {
+        if (!tgt.alive) return;
+        const dest = this.chargeHex(e, tgt, this.reachable(e, this.kp(e, 'steps')));
+        if (dest && hexKey(dest) !== hexKey(e.hex) && this.t >= e.rootUntil) {
+          const from = { ...e.hex };
+          this.moveTo(e, dest);
+          this.fx({ kind: 'dash', src: e.id, from, to: { ...dest } });
+        }
+        this.fx({ kind: 'strike', src: e.id, center: { ...tgt.hex }, radius: 0 });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'physical');
+        this.applyStun(tgt, this.kp(e, 'stunMs'));
+        this.lockTarget(e, tgt);
+        return;
+      }
+      case 'earthCaster': {
+        const r = this.kp(e, 'radius');
+        this.fx({ kind: 'cells', src: e.id, cells: this.cellsWithin(e.hex, r), style: 'quake', ms: 700 });
+        for (const o of inRadius(e.hex, r)) {
+          this.kitDamage(e, o, this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp, 'magic');
+          this.applyStun(o, this.kp(e, 'stunMs'));
+        }
+        return;
+      }
+      case 'earthSlayer': {
+        const ms = this.kp(e, 'durationMs');
+        const as = this.kp(e, 'asBase') + this.kp(e, 'asPerLevel') * e.level;
+        const old = e.buffs.find((b) => b.key === 'counterweight');
+        if (old) old.until = this.t + ms;
+        else e.buffs.push({ mods: { percent: { attackSpeed: as } }, until: this.t + ms, key: 'counterweight' });
+        this.fx({ kind: 'buff', tgt: e.id, ms, ignite: false });
+        return;
+      }
+      case 'earthTank': {
+        const n = Math.min(
+          this.kp(e, 'maxAllies'),
+          this.ents.filter((o) => o.alive && o.team === e.team && o !== e && !o.summon && hexDistance(o.hex, e.hex) === 1).length,
+        );
+        const amt = this.kitFlat(e, 'flat') + (this.kp(e, 'maxHpPct') + this.kp(e, 'perAllyPct') * n) * e.maxHp;
+        if (e.ks.ownShield) e.shields = e.shields.filter((s) => s !== e.ks.ownShield);
+        e.ks.hitters.clear();
+        e.ks.fortified = false;
+        this.fx({ kind: 'cells', src: e.id, cells: this.openNeighbors(e.hex).concat([{ ...e.hex }]), style: 'quake', ms: 400 });
+        e.ks.ownShield = this.addShield(e, e, amt, this.kp(e, 'durationMs'));
+        return;
+      }
+      // ---------------------------------------------------------------- Magma
+      case 'magmaAssassin': {
+        if (!tgt.alive) return;
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'ring' });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap + this.kp(e, 'maxHpPct') * tgt.maxHp, 'physical');
+        return;
+      }
+      case 'magmaCaster': {
+        const c = { ...(e.abilityHex ?? tgt.hex) };
+        const hits = this.kp(e, 'hits');
+        const iv = this.kp(e, 'intervalMs');
+        const raw = this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp;
+        const trueAmp = this.kp(e, 'magmaAmpShare') * e.magmaAmp;
+        this.fx({ kind: 'field', src: e.id, center: c, radius: this.kp(e, 'finalRadius'), ms: (hits - 1) * iv + 400, style: 'magma' });
+        for (let i = 0; i < hits; i++) {
+          const r = this.kp(e, i === hits - 1 ? 'finalRadius' : 'radius');
+          const hit = () => {
+            this.fx({ kind: 'strike', src: e.id, center: c, radius: r });
+            for (const o of inRadius(c, r)) this.abilityHit(e, o, raw, 'true', { trueAmp });
+          };
+          if (i === 0) hit();
+          else this.later(i * iv, hit);
+        }
+        return;
+      }
+      case 'magmaSlayer': {
+        if (!tgt.alive) return false;
+        const crit = this.rng.next() < e.ks.crit;
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'magma' });
+        const raw = (this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp) * (crit ? this.kp(e, 'critMult') : 1);
+        this.abilityHit(e, tgt, raw, 'magic', { crit });
+        return crit;
+      }
+      case 'magmaTank': {
+        const dur = this.kp(e, 'durationMs');
+        const ticks = Math.max(1, Math.round(this.kp(e, 'ticks')));
+        e.immuneUntil = Math.max(e.immuneUntil, this.t + dur);
+        e.form = 'molten';
+        e.formUntil = this.t + dur;
+        this.fx({ kind: 'form', tgt: e.id, form: 'molten', ms: dur });
+        const total = (this.kp(e, 'healPctBase') + this.kp(e, 'healPctPerLevel') * e.level) * e.maxHp;
+        for (let i = 1; i <= ticks; i++) this.later((dur * i) / ticks, () => this.heal(e, e, total / ticks));
+        return;
+      }
+      // ---------------------------------------------------------------- Metal
+      case 'metalAssassin': {
+        if (!tgt.alive) return;
+        this.blinkBeside(e, tgt);
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'wire' });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'physical');
+        this.applySilence(tgt, this.kp(e, 'silenceMs'));
+        this.lockTarget(e, tgt);
+        return;
+      }
+      case 'metalBruiser':
+        e.ks.buffUntil = this.t + this.kp(e, 'durationMs');
+        this.fx({ kind: 'buff', tgt: e.id, ms: this.kp(e, 'durationMs'), ignite: false });
+        return;
+      case 'metalCaster': {
+        const { cells, hits } = this.bestCone(e, this.kp(e, 'length'));
+        this.fx({ kind: 'cells', src: e.id, cells, style: 'cone', ms: 500 });
+        const s = this.kp(e, 'shred');
+        for (const o of hits) {
+          this.addDebuff(o, `mshred:${e.id}`, { flat: { magicResist: -s } }, this.kp(e, 'shredMs'));
+          this.kitDamage(e, o, this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp, 'magic');
+        }
+        return;
+      }
+      case 'metalTank': {
+        const dur = this.kp(e, 'durationMs');
+        const c: CageZone = {
+          team: e.team,
+          srcId: e.id,
+          center: { ...e.hex },
+          radius: this.kp(e, 'radius'),
+          end: this.t + dur,
+          absorbPct: this.kp(e, 'absorbPct'),
+          capacity: this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * e.maxHp,
+          absorbed: 0,
+          collapsePct: this.kp(e, 'collapsePct'),
+        };
+        this.cages.push(c);
+        this.fx({ kind: 'field', src: e.id, center: c.center, radius: c.radius, ms: dur, style: 'cage' });
+        return;
+      }
+      // ---------------------------------------------------------------- Arcane
+      case 'arcaneAssassin': {
+        if (!tgt.alive) return;
+        const iso = this.isolated(tgt);
+        const start = { ...e.hex };
+        this.blinkBeside(e, tgt);
+        const raw = this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp;
+        this.fx({ kind: 'strike', src: e.id, center: { ...tgt.hex }, radius: 1 });
+        const around = this.enemiesOf(e).filter((o) => o !== tgt && hexDistance(o.hex, tgt.hex) === 1);
+        this.kitDamage(e, tgt, raw * (iso ? 1 + this.kp(e, 'isolatedBonus') : 1), 'magic');
+        for (const o of around) this.kitDamage(e, o, raw, 'magic');
+        // Return to the starting hex.
+        if (e.alive && hexKey(start) !== hexKey(e.hex) && !this.occ.has(hexKey(start))) {
+          const from = { ...e.hex };
+          this.moveTo(e, start);
+          this.fx({ kind: 'dash', src: e.id, from, to: start });
+        }
+        return;
+      }
+      case 'arcaneBruiser':
+        this.addShield(e, e, this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * e.maxHp + this.kp(e, 'mpRatio') * mp, this.kp(e, 'shieldMs'));
+        return;
+      case 'arcaneCaster': {
+        if (!tgt.alive) return;
+        const before = e.ks.polymorphed.has(tgt.id);
+        const last = this.livingUnits(tgt.team).length === 1;
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'missile' });
+        this.applyPolymorph(tgt, this.kp(e, 'durationMs'));
+        e.ks.polymorphed.add(tgt.id);
+        if (before || last) this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp, 'magic');
+        return;
+      }
+      case 'arcaneSlayer': {
+        const n = this.kp(e, 'firstMissiles') + e.ks.casts - 1;
+        const raw = this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp;
+        for (let i = 0; i < n; i++) {
+          // Cycle nearest to farthest among living enemies in range.
+          const list = this.enemiesOf(e)
+            .filter((o) => !this.isPoly(o) && hexDistance(e.hex, o.hex) <= this.kp(e, 'reach'))
+            .sort((a, b) => hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.id - b.id);
+          if (!list.length) break;
+          const o = list[i % list.length];
+          this.fx({ kind: 'bolt', src: e.id, tgt: o.id, style: 'missile' });
+          this.abilityHit(e, o, raw, 'magic');
+        }
+        return;
+      }
+      case 'arcaneTank': {
+        const amt = this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * e.maxHp + this.kp(e, 'mpRatio') * mp;
+        const ms = this.kp(e, 'shieldMs');
+        if (tgt !== e && tgt.alive) {
+          const threats = this.enemiesOf(e, true);
+          const safe = this.cellsWithin(tgt.hex, this.kp(e, 'moveRange'))
+            .filter((h) => !this.occ.has(hexKey(h)) && !threats.some((x) => hexDistance(x.hex, h) <= this.range(x)))
+            .sort((a, b) => hexDistance(tgt.hex, a) - hexDistance(tgt.hex, b) || a.row - b.row || a.col - b.col)[0];
+          if (safe && this.t >= tgt.rootUntil) {
+            const from = { ...tgt.hex };
+            this.moveTo(tgt, safe);
+            tgt.targetId = -1;
+            this.fx({ kind: 'dash', src: tgt.id, from, to: { ...safe } });
+          }
+          this.addShield(e, tgt, amt, ms);
+        }
+        this.addShield(e, e, amt, ms);
+        return;
+      }
+      // ---------------------------------------------------------------- Light
+      case 'lightAssassin': {
+        if (!tgt.alive) return;
+        this.addShield(e, e, this.kitFlat(e, 'shieldFlat') + this.kp(e, 'shieldMaxHpPct') * e.maxHp, this.kp(e, 'shieldMs'));
+        this.blinkBeside(e, tgt);
+        this.fx({ kind: 'strike', src: e.id, center: { ...tgt.hex }, radius: 0 });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'physical');
+        this.lockTarget(e, tgt);
+        return;
+      }
+      case 'lightBruiser': {
+        if (!tgt.alive) return;
+        this.fx({ kind: 'strike', src: e.id, center: { ...tgt.hex }, radius: 0 });
+        const dealt = this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'physical');
+        const amt = this.kitFlat(e, 'healFlat') + this.kp(e, 'healDamagePct') * dealt;
+        this.heal(e, e, amt);
+        const ally = this.woundedAllies(e, e.hex, this.kp(e, 'healRange'), new Set([e.id]))[0];
+        if (ally) this.heal(e, ally, amt);
+        return;
+      }
+      case 'lightCaster': {
+        if (!tgt.alive) return;
+        let last: Ent = tgt;
+        if (tgt.team === e.team) {
+          const amt = this.kitFlat(e, 'healFlat') + this.kp(e, 'healMpRatio') * mp;
+          const done = new Set<number>([tgt.id]);
+          this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'orb' });
+          this.heal(e, tgt, amt);
+          let pct = 1;
+          for (let j = 0; j < this.kp(e, 'jumps'); j++) {
+            const next = this.woundedAllies(e, last.hex, this.kp(e, 'jumpRange'), done)[0];
+            if (!next) break;
+            pct *= this.kp(e, 'jumpPct');
+            done.add(next.id);
+            this.fx({ kind: 'bolt', src: last.id, tgt: next.id, style: 'orb' });
+            this.heal(e, next, amt * pct);
+            last = next;
+          }
+        } else this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'orb' });
+        const c = { ...last.hex };
+        const r = this.kp(e, 'burstRadius');
+        this.fx({ kind: 'strike', src: e.id, center: c, radius: r });
+        for (const o of inRadius(c, r)) this.kitDamage(e, o, this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp, 'magic');
+        return;
+      }
+      case 'lightSlayer':
+        e.ks.charges = Math.min(this.kp(e, 'maxCharges'), e.ks.charges + 1);
+        this.addShield(e, e, this.kitFlat(e, 'shieldFlat') + this.kp(e, 'shieldMpRatio') * mp, this.kp(e, 'shieldMs'));
+        return;
+      case 'lightTank': {
+        const amt = this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * e.maxHp + this.kp(e, 'mpRatio') * mp;
+        const allies = this.ents
+          .filter((o) => o.alive && o.team === e.team && o !== e && !o.statue && !o.summon && hexDistance(o.hex, e.hex) <= this.kp(e, 'radius'))
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)
+          .slice(0, this.kp(e, 'allies'));
+        const smite = this.kitFlat(e, 'smiteFlat') + this.kp(e, 'smiteMpRatio') * mp;
+        const mend = this.kitFlat(e, 'healFlat') + this.kp(e, 'healMpRatio') * mp;
+        let fired = false;
+        const onBreak = (attacker: Ent | null, holder: Ent): void => {
+          if (fired) return;
+          fired = true;
+          if (attacker && attacker.alive && attacker.team !== e.team) {
+            this.fx({ kind: 'strike', src: e.id, center: { ...attacker.hex }, radius: 0 });
+            this.kitDamage(e, attacker, smite, 'magic');
+          }
+          if (holder.alive && holder.hp > 0) this.heal(e, holder, mend);
+        };
+        for (const o of [e, ...allies]) {
+          const sh = this.addShield(e, o, amt, this.kp(e, 'shieldMs'));
+          if (sh) sh.onBreak = onBreak;
+        }
+        return;
+      }
+      // ---------------------------------------------------------------- Dark
+      case 'darkAssassin': {
+        if (!tgt.alive) return;
+        this.blinkBeside(e, tgt);
+        this.fx({ kind: 'strike', src: e.id, center: { ...tgt.hex }, radius: 0 });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'physical');
+        const tc = this.cfg.traits;
+        let thr = this.kp(e, 'executeBase') + this.kp(e, 'executePerLevel') * e.level;
+        if (team.darkTier >= 3) thr = Math.max(thr, team.darkTier >= 6 ? tc.Dark.execute[1] : tc.Dark.execute[0]);
+        if (tgt.alive && !tgt.statue && tgt.hp / tgt.maxHp < thr) {
+          this.emit('execute', e.team, `${e.uid} executes ${tgt.uid}`);
+          tgt.hp = 0;
+          this.kill(tgt, e, true);
+        }
+        this.lockTarget(e, tgt);
+        return;
+      }
+      case 'darkBruiser': {
+        if (!tgt.alive) return;
+        this.fx({ kind: 'chain', src: e.id, tgt: tgt.id, ms: 350 });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'flat') + this.kp(e, 'apRatio') * ap, 'physical');
+        const key = `poison:${e.id}`;
+        const d = tgt.dots.get(key);
+        if (d && tgt.alive) {
+          const rem = this.dotRemaining(d);
+          tgt.dots.delete(key);
+          this.fx({ kind: 'strike', src: e.id, center: { ...tgt.hex }, radius: 0 });
+          this.dealDamage(e, tgt, rem, 'magic', { direct: true, ability: true, noAmp: true });
+        }
+        return;
+      }
+      case 'darkCaster': {
+        const spot = this.raiseSpot(e);
+        if (spot) {
+          spot.corpse.used = true;
+          const sk = this.spawnSummon(
+            e,
+            'skeleton',
+            spot.hex,
+            {
+              hp: this.kitFlat(e, 'hpFlat') + this.kp(e, 'hpMpRatio') * mp,
+              ap: this.kitFlat(e, 'atkFlat') + this.kp(e, 'atkMpRatio') * mp,
+              attackSpeed: this.kp(e, 'attackSpeed'),
+              range: this.kp(e, 'range'),
+              until: this.t + this.kp(e, 'skeletonMs'),
+              label: 'Skeleton',
+            },
+            spot.corpse.hex,
+          );
+          void sk;
+          return;
+        }
+        if (!tgt.alive || tgt.team === e.team) return;
+        this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'grave' });
+        this.kitDamage(e, tgt, this.kitFlat(e, 'boltFlat') + this.kp(e, 'boltMpRatio') * mp, 'magic');
+        return;
+      }
+      case 'darkTank': {
+        this.addShield(e, e, this.kitFlat(e, 'flat') + this.kp(e, 'maxHpPct') * e.maxHp, this.kp(e, 'shieldMs'));
+        const r = this.kp(e, 'radius');
+        const ms = this.kp(e, 'chainMs');
+        const foes = this.enemiesOf(e, true)
+          .filter((o) => hexDistance(o.hex, e.hex) <= r)
+          .sort((a, b) => hexDistance(a.hex, e.hex) - hexDistance(b.hex, e.hex) || a.id - b.id)
+          .slice(0, this.kp(e, 'chains'));
+        this.chains = this.chains.filter((c) => !(c.srcId === e.id && foes.some((o) => o.id === c.tgtId)));
+        for (const o of foes) {
+          this.chains.push({ srcId: e.id, tgtId: o.id, until: this.t + ms, nextTick: this.t + this.kp(e, 'tickMs') });
+          this.fx({ kind: 'chain', src: e.id, tgt: o.id, ms });
+        }
+        return;
+      }
+      case 'earthBruiser':
+      case 'magmaBruiser':
+      case 'metalSlayer':
+      case 'darkSlayer':
+        return; // passives
     }
+  }
+
+  // ---------------------------------------------------------------- kit geometry and summons
+
+  private static readonly DIRS: [number, number, number][] = [
+    [1, -1, 0],
+    [1, 0, -1],
+    [0, 1, -1],
+    [-1, 1, 0],
+    [-1, 0, 1],
+    [0, -1, 1],
+  ];
+
+  /** The straight line of `length` hexes from `e` (6 directions) that hits the most enemies. */
+  private bestLine(e: Ent, length: number): { cells: Hex[]; hits: Ent[] } {
+    const c = toCube(e.hex);
+    let best: { cells: Hex[]; hits: Ent[] } = { cells: [], hits: [] };
+    for (const [dx, , dz] of CombatSim.DIRS) {
+      const cells: Hex[] = [];
+      for (let k = 1; k <= length; k++) {
+        const h = fromCube(c.x + dx * k, 0, c.z + dz * k);
+        if (inBoard(h, this.cfg.board.cols, this.cfg.board.rows)) cells.push(h);
+      }
+      const hits = this.enemiesOf(e).filter((o) => cells.some((h) => hexKey(h) === hexKey(o.hex)));
+      if (hits.length > best.hits.length) best = { cells, hits };
+    }
+    return best;
+  }
+
+  /** The 3-hex cone (60 degrees wide) from `e` in the direction that hits the most enemies. */
+  private bestCone(e: Ent, length: number): { cells: Hex[]; hits: Ent[] } {
+    const px = (h: Hex) => ({ x: Math.sqrt(3) * (h.col + 0.5 * (h.row & 1)), y: 1.5 * h.row });
+    const o = px(e.hex);
+    let best: { cells: Hex[]; hits: Ent[] } = { cells: [], hits: [] };
+    for (let i = 0; i < 6; i++) {
+      const ang = (i * Math.PI) / 3;
+      const cells = this.cellsWithin(e.hex, length).filter((h) => {
+        if (hexKey(h) === hexKey(e.hex)) return false;
+        const p = px(h);
+        const a = Math.atan2(p.y - o.y, p.x - o.x);
+        let diff = Math.abs(a - ang) % (2 * Math.PI);
+        if (diff > Math.PI) diff = 2 * Math.PI - diff;
+        return diff <= Math.PI / 6 + 1e-6;
+      });
+      const hits = this.enemiesOf(e).filter((x) => cells.some((h) => hexKey(h) === hexKey(x.hex)));
+      if (hits.length > best.hits.length) best = { cells, hits };
+    }
+    return best;
+  }
+
+  /** Open hexes reachable by walking at most `steps` (distance by walk), including the start. */
+  private reachable(e: Ent, steps: number): Map<string, number> {
+    const dist = new Map<string, number>([[hexKey(e.hex), 0]]);
+    let frontier = [e.hex];
+    for (let s = 1; s <= steps; s++) {
+      const next: Hex[] = [];
+      for (const h of frontier)
+        for (const n of this.openNeighbors(h)) {
+          const k = hexKey(n);
+          if (dist.has(k)) continue;
+          dist.set(k, s);
+          next.push(n);
+        }
+      frontier = next;
+    }
+    return dist;
+  }
+
+  /** Earth Assassin: the open hex beside `o` it can charge to (its own hex if already adjacent). */
+  private chargeHex(e: Ent, o: Ent, reach: Map<string, number>): Hex | null {
+    if (hexDistance(e.hex, o.hex) === 1) return e.hex;
+    return (
+      this.openNeighbors(o.hex)
+        .filter((h) => reach.has(hexKey(h)))
+        .sort((a, b) => reach.get(hexKey(a))! - reach.get(hexKey(b))! || a.row - b.row || a.col - b.col)[0] ?? null
+    );
+  }
+
+  /** `o` has an open hex beside it (or `e` already stands beside it). */
+  private besideOk(e: Ent, o: Ent): boolean {
+    return hexDistance(e.hex, o.hex) === 1 || this.openNeighbors(o.hex).length > 0;
+  }
+
+  /** Blink to the open hex beside `o` nearest to `e` (stays if already adjacent). */
+  private blinkBeside(e: Ent, o: Ent): void {
+    if (hexDistance(e.hex, o.hex) === 1 || this.t < e.rootUntil) return;
+    const dest = this.openNeighbors(o.hex).sort((a, b) => hexDistance(e.hex, a) - hexDistance(e.hex, b) || a.row - b.row || a.col - b.col)[0];
+    if (!dest) return;
+    const from = { ...e.hex };
+    this.moveTo(e, dest);
+    this.fx({ kind: 'dash', src: e.id, from, to: { ...dest } });
+  }
+
+  /** No other unit of `o`'s team stands within 1 hex of it. */
+  private isolated(o: Ent): boolean {
+    return !this.ents.some((x) => x.alive && x !== o && x.team === o.team && !x.statue && hexDistance(x.hex, o.hex) <= 1);
+  }
+
+  /** Wounded allies of `e` within `r` of `from`, lowest Health percentage first. */
+  private woundedAllies(e: Ent, from: Hex, r: number, skip: Set<number>): Ent[] {
+    return this.ents
+      .filter((o) => o.alive && o.team === e.team && !o.statue && !skip.has(o.id) && o.hp < o.maxHp - 1e-9 && hexDistance(from, o.hex) <= r)
+      .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id);
+  }
+
+  private plantsOf(e: Ent): Ent[] {
+    return this.ents.filter((o) => o.alive && o.summon?.kind === 'plant' && o.summon.ownerId === e.id);
+  }
+
+  /** Nature Slayer: an open hex within reach, preferring one with an enemy inside the plant's range. */
+  private plantHex(e: Ent): Hex | null {
+    const pr = this.kp(e, 'range');
+    const foes = this.enemiesOf(e);
+    const opts = this.cellsWithin(e.hex, this.kp(e, 'reach')).filter((h) => !this.occ.has(hexKey(h)));
+    const covers = (h: Hex) => (foes.some((o) => hexDistance(h, o.hex) <= pr) ? 0 : 1);
+    return opts.sort((a, b) => covers(a) - covers(b) || hexDistance(e.hex, a) - hexDistance(e.hex, b) || a.row - b.row || a.col - b.col)[0] ?? null;
+  }
+
+  /** Dark Caster: an open hex beside the nearest unused enemy corpse within reach, if a skeleton can be raised. */
+  private raiseSpot(e: Ent): { hex: Hex; corpse: { hex: Hex; team: 0 | 1; used: boolean } } | null {
+    const alive = this.ents.filter((o) => o.alive && o.summon?.kind === 'skeleton' && o.summon.ownerId === e.id).length;
+    if (alive >= this.kp(e, 'maxSkeletons')) return null;
+    const corpses = this.corpses
+      .filter((c) => !c.used && c.team === e.team && hexDistance(e.hex, c.hex) <= this.kp(e, 'reach'))
+      .sort((a, b) => hexDistance(e.hex, a.hex) - hexDistance(e.hex, b.hex) || a.hex.row - b.hex.row || a.hex.col - b.hex.col);
+    for (const c of corpses) {
+      const h = this.openNeighbors(c.hex).sort((a, b) => hexDistance(e.hex, a) - hexDistance(e.hex, b) || a.row - b.row || a.col - b.col)[0];
+      if (h) return { hex: h, corpse: c };
+    }
+    return null;
+  }
+
+  /** Create a summoned unit for `owner`'s team. */
+  private spawnSummon(
+    owner: Ent,
+    kind: SummonKind,
+    hex: Hex,
+    s: { hp: number; ap: number; attackSpeed: number; range: number; until: number; label: string },
+    from?: Hex,
+  ): Ent {
+    const def: UnitDef = {
+      id: kind,
+      label: s.label,
+      element: owner.element!,
+      cls: owner.cls!,
+      health: s.hp,
+      armor: owner.def!.armor,
+      magicResist: owner.def!.magicResist,
+      attackPower: s.ap,
+      attackSpeed: s.attackSpeed,
+      range: s.range,
+      startCooldownMs: 0,
+      cooldownMs: 0,
+      ability: { id: `${kind}_none`, kind: 'passive', effects: [] },
+    };
+    const id = this.ents.length;
+    const ent: Ent = {
+      ...this.blankEnt(id, `${owner.team}:${s.label}${id}`, owner.team, { ...hex }),
+      def,
+      key: 'Summon',
+      label: s.label,
+      level: owner.level,
+      maxHp: s.hp,
+      hp: s.hp,
+      armor: def.armor,
+      magicResist: def.magicResist,
+      attackPower: s.ap,
+      attackSpeed: s.attackSpeed,
+      range: s.range,
+      summon: { kind, ownerId: owner.id, until: s.until },
+      nextAttackAt: this.t + 1000 / s.attackSpeed / 2,
+    };
+    ent.start = { maxHp: s.hp, attackPower: s.ap, magicPower: 0, armor: def.armor, magicResist: def.magicResist, shield: 0 };
+    this.ents.push(ent);
+    this.occ.set(hexKey(hex), id);
+    this.fx({ kind: 'summon', tgt: id, summon: kind, ...(from ? { from: { ...from } } : {}) });
+    this.emit('summon', owner.team, `${owner.uid} summons ${ent.uid}`);
+    return ent;
   }
 
   /** Thunder just struck for `e`'s team. */
@@ -2162,11 +3535,11 @@ class CombatSim {
   }
 
   private livingUnits(team: 0 | 1): Ent[] {
-    return this.ents.filter((e) => e.team === team && e.alive && !e.statue);
+    return this.ents.filter((e) => e.team === team && e.alive && !e.statue && !e.summon);
   }
 
   private firstLiving(team: 0 | 1): Ent | null {
-    return this.ents.find((e) => e.team === team && e.alive && !e.statue) ?? null;
+    return this.ents.find((e) => e.team === team && e.alive && !e.statue && !e.summon) ?? null;
   }
 
   /** Record a visual effect event (replays only; never read by the simulation). */
@@ -2211,6 +3584,11 @@ class CombatSim {
         buffed: e.buffs.some((b) => b.until > this.t && !b.debuff),
         shredded: e.buffs.some((b) => b.until > this.t && b.debuff),
         immune: this.t < e.immuneUntil,
+        ...(this.t < e.polyUntil ? { polymorphed: true } : {}),
+        ...(this.t < e.silenceUntil ? { silenced: true } : {}),
+        ...([...e.dots.values()].some((d) => d.kind === 'poison') || this.t < e.vulnUntil ? { poisoned: true } : {}),
+        ...([...e.dots.values()].some((d) => d.kind === 'bleed') ? { bleeding: true } : {}),
+        ...(e.form ? { form: e.form } : {}),
         ...(e.move && e.alive && this.t < e.move.end
           ? { from: { ...e.move.from }, progress: (this.t - e.move.start) / (e.move.end - e.move.start) }
           : {}),
