@@ -675,3 +675,81 @@ svg.board { max-height: calc(100vh - 510px); }
   .arena { grid-template-columns: 1fr; }
   svg.board { max-height: none; min-height: 0; }
 }
+
+/* ======================================================================
+   Cleaner art style: one flat palette, thin gold accents, less glow.
+   ====================================================================== */
+:root {
+  --bg: #0e0b08;
+  --surface: #17120e;
+  --surface-2: #1d1712;
+  --edge: #33291e;
+  --edge-strong: #5a4732;
+  --text: #f1e8d6;
+  --muted: #a0927b;
+  --gold: #d9b25f;
+}
+body { background: radial-gradient(ellipse at 50% 0%, #241b12 0%, var(--bg) 60%) fixed; }
+.panel, .card, .bench-wrap, .board-frame, .hud, .shop {
+  background: var(--surface); border: 1px solid var(--edge); box-shadow: 0 6px 18px #0007;
+}
+.hud { background: var(--surface-2); }
+.shop { background: var(--surface-2); border-color: var(--edge-strong); }
+.panel h3::before, .panel h3::after { content: none; }
+h3, .bench-head .label { color: var(--gold); letter-spacing: 0.16em; font-size: 11.5px; }
+.hud-stat { background: var(--bg); border-color: var(--edge); }
+.banner.slim { background: transparent; border-color: var(--edge); color: var(--muted); }
+
+/* buttons: flat with a crisp edge */
+.btn, .chip { background: var(--surface-2); border-color: var(--edge-strong); box-shadow: none; }
+.btn:hover:not(:disabled), .chip:hover:not(:disabled) { background: #261e17; border-color: var(--gold); box-shadow: 0 3px 8px #0008; }
+.btn-primary { background: #2f8a4c; border: 1px solid #5cc98a; box-shadow: 0 3px 0 #1b5a30; text-shadow: none; }
+.btn-primary:hover:not(:disabled) { filter: none; background: #379a57; }
+.ready:not(:disabled) { animation: none; }
+.icon-btn { background: var(--gold); box-shadow: 0 2px 0 #7a5a20; }
+
+/* lists */
+.pcard, .trait, .brush, .swatch, .cls-pick { background: var(--bg); border-color: var(--edge); }
+.pcard.me { background: #132029; border-color: #3f6f93; }
+.trait { border-left-width: 3px; }
+.trait.on { background: var(--bg); border-left-color: var(--tc); }
+.trait.on .t-name { color: #fff; }
+.pip { background: #221b14; color: #7c6e58; border-radius: 3px; }
+.pip.reach { background: #33291e; color: #d6c6a6; }
+.champ-grid span { background: var(--bg); border-color: var(--edge); }
+.bar { background: #0a0806; box-shadow: none; }
+.pcard .bar.hp > span { text-shadow: 0 1px 0 #000; }
+
+/* bench and shop */
+.slot { background: var(--bg); border: 1px dashed var(--edge-strong); }
+.slot:hover, .slot.drop-hover { background: #1f1912; border-color: var(--gold); }
+.slot.filled { border-style: solid; border-color: var(--edge-strong); }
+.offer { background: var(--bg); border: 1px solid var(--edge); border-top: 3px solid var(--ec); box-shadow: none; }
+.offer:not(.used):hover { border-color: var(--edge-strong); border-top-color: var(--ec); box-shadow: 0 8px 16px #000a; }
+.offer::before { content: none; }
+.cls-btn { background: var(--surface-2); border-color: var(--edge); }
+.cls-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ec) 22%, var(--surface-2)); border-color: var(--ec); }
+.offer.used { filter: none; opacity: 0.35; }
+.sold { background: transparent; color: var(--muted); }
+
+/* board */
+.board-frame { background: var(--surface); }
+svg.board { filter: none; }
+.tile { stroke: #120d09; stroke-width: 2; }
+.tile.front.home, .tile.front.away { stroke: #120d09; }
+.tile.live:hover { fill: #4b5c5c; stroke: var(--gold); stroke-width: 2; }
+.tile.away.dim { opacity: 0.7; }
+.midline { stroke: #d9b46a; stroke-opacity: 0.7; stroke-width: 1.2; }
+.ribbon .rb-body { fill: #100c09; stroke: #5a4732; }
+.ribbon .half-label { font-size: 9px; letter-spacing: 0.28em; }
+.ribbon .half-label.away { fill: #e7a891; }
+.ribbon .half-label.home { fill: #9fd0de; }
+
+/* tooltips and banners */
+.t-tip { background: var(--surface-2); border-color: var(--edge-strong); }
+.t-tip::after { background: var(--surface-2); border-color: var(--edge-strong); }
+.round-banner { background: radial-gradient(ellipse at center, #000c 0%, transparent 55%); }
+.rb-title, .round-banner.pvp .rb-title { background: none; color: #f3dfae; -webkit-text-fill-color: currentColor; filter: drop-shadow(0 3px 0 #000); }
+.round-banner.pvp .rb-title { color: #f2a48c; }
+.logo h1 { animation: none; }
+.sold { background: #0e0b08e0; color: #8f826b; }
