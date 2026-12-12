@@ -4,7 +4,7 @@ An original auto-battler played in the browser. This repo holds:
 
 - `packages/engine` – the game rules in pure TypeScript (no browser or Node APIs), so the same code can run in the browser today and on a multiplayer server later. Shop, shared element pools, bench/board, economy, traits, Champion, combat, rounds, bots and the 1v1 practice tool all live here.
 - `packages/client` – the browser client (Vite + plain TypeScript/SVG): hex board, drag-and-drop bench, shop, HUD, trait meters and animated combat replays. Units are drawn as placeholder tokens (element colour + class symbol) until real art exists.
-- `content/roster.json` – the real unit roster and bot builds. It has the five Fire units so far; every other element/class pairing is a placeholder that can be bought, upgraded, fielded and counts for traits, but does nothing in combat.
+- `content/roster.json` – the real unit roster and bot builds. It has 20 units so far (Fire, Electric, Wind and Ice, five classes each); every other element/class pairing is a placeholder that can be bought, upgraded, fielded and counts for traits, but does nothing in combat.
 
 ## Run it
 
@@ -32,6 +32,8 @@ Fill `content/roster.json` with units and bot builds. The schema is `Roster` in 
   "basicAttack": { "igniteEveryN": 2 }
 }
 ```
+
+Abilities that the generic effects can't express use a scripted kit instead: `"kit": "windCaster", "params": { ... }` (the kit list and the parameter names each one needs are in `KITS` and `KIT_PARAMS` in the engine). The Electric, Wind and Ice units work this way.
 
 The client validates the file at start-up and shows any problems. `packages/engine/src/fixtures.ts` has invented test units that show every hook (Ignite, Electric enhanced effects, Water repeat, dashes, taunts…). They are only for tests and the "Test fixtures (dev check only)" option on the setup screen.
 
