@@ -106,7 +106,7 @@ export type FxEvent =
 
 export type BoltStyle = 'lightning' | 'shuriken' | 'spear' | 'gust' | 'water' | 'ring' | 'missile' | 'dart' | 'beam' | 'orb' | 'magma' | 'grave' | 'wire';
 export type SummonKind = 'plant' | 'skeleton';
-export type UnitForm = 'cougar' | 'boar' | 'bear' | 'molten';
+export type UnitForm = 'cougar' | 'boar' | 'bear' | 'serpent' | 'molten';
 
 export interface FrameEntity {
   id: number;
@@ -2853,6 +2853,9 @@ class CombatSim {
         const key = `${e.id}:${tgt.id}`;
         const gen = (this.venomGen.get(key) ?? 0) + 1;
         this.venomGen.set(key, gen);
+        e.form = 'serpent';
+        e.formUntil = this.t + 900;
+        this.fx({ kind: 'form', tgt: e.id, form: 'serpent', ms: 900 });
         this.fx({ kind: 'bolt', src: e.id, tgt: tgt.id, style: 'dart' });
         this.fx({ kind: 'status', tgt: tgt.id, status: 'poison', ms: dur });
         const raw = this.kitFlat(e, 'flat') + this.kp(e, 'mpRatio') * mp;

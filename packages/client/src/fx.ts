@@ -31,6 +31,11 @@ const LIFE: Record<FxEvent['kind'], number> = {
   strike: 650,
   storm: 0, // uses the event's own duration
   freeze: 0, // uses the event's own duration
+  cells: 0, // uses the event's own duration
+  summon: 1000,
+  chain: 0, // uses the event's own duration
+  field: 0, // uses the event's own duration
+  form: 650,
 };
 const MAX_LIFE = 6000;
 const R = HEX * 0.7;
@@ -52,7 +57,11 @@ function infoOf(res: CombatResult): Map<number, Info> {
     for (const ev of res.fx) if (ev.kind === 'attack' && ev.ranged) ranged.add(ev.src);
     for (const e of res.entities) {
       if (e.key === 'Statue') m.set(e.id, { element: 'Earth', cls: null, ranged: false });
-      else {
+      else if (e.key === 'Summon') {
+        const owner = res.entities.find((o) => o.id === e.summon?.owner);
+        const el = owner && owner.key !== 'Statue' && owner.key !== 'Summon' ? parsePairingKey(owner.key).element : null;
+        m.set(e.id, { element: el, cls: null, ranged: e.summon?.kind === 'plant' });
+      } else {
         const { element, cls } = parsePairingKey(e.key);
         m.set(e.id, { element, cls, ranged: ranged.has(e.id) });
       }
@@ -352,6 +361,26 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
         if (!a || !b) break;
         const col = elColor(info.has(ev.src) && info.get(ev.src)!.element ? ev.src : ev.tgt);
         const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+        if (ev.style === 'beam' || ev.style === 'wire') {
+          // Instant: a holy beam of light, or a steel wire lashing out and snapping back.
+          const life = ev.style === 'beam' ? 380 : 420;
+          if (age > life) break;
+          const k = age / life;
+          if (ev.style === 'beam') {
+            over += `<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(b.x)}" y2="${f1(b.y)}" stroke="#fff2b0" stroke-width="${f1(14 * (1 - k) + 2)}" stroke-linecap="round" opacity="${f1(0.45 * (1 - k))}" filter="url(#glow)"/>`;
+            over += `<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(b.x)}" y2="${f1(b.y)}" stroke="#ffffff" stroke-width="${f1(3.5 * (1 - k) + 0.8)}" stroke-linecap="round" opacity="${f1(1 - k * 0.7)}"/>`;
+            over += `<g transform="translate(${f1(b.x)},${f1(b.y)}) rotate(${f1(age / 3)})" opacity="${f1(1 - k)}">${star(10 + k * 8, '#fff6cc')}</g>`;
+          } else {
+            const reach = k < 0.4 ? ease(k / 0.4) : 1 - ease((k - 0.4) / 0.6);
+            const x = a.x + (b.x - a.x) * reach;
+            const y = a.y + (b.y - a.y) * reach;
+            const mx = (a.x + x) / 2 - (y - a.y) * 0.12;
+            const my = (a.y + y) / 2 + (x - a.x) * 0.12;
+            over += `<path d="M${f1(a.x)},${f1(a.y)} Q${f1(mx)},${f1(my)} ${f1(x)},${f1(y)}" stroke="#1d140b" stroke-width="3.6" fill="none"/><path d="M${f1(a.x)},${f1(a.y)} Q${f1(mx)},${f1(my)} ${f1(x)},${f1(y)}" stroke="#d7dde4" stroke-width="1.6" fill="none"/>`;
+            over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang)})"><path d="M-2,-5 Q6,-5 6,0 Q6,5 -2,5" stroke="#1d140b" stroke-width="3.4" fill="none"/><path d="M-2,-5 Q6,-5 6,0 Q6,5 -2,5" stroke="#eef2f6" stroke-width="1.5" fill="none"/></g>`;
+          }
+          break;
+        }
         if (ev.style === 'lightning') {
           // An arc that flickers between the two units. A ricochet waits for the shot that started the chain.
           const lag = chainDelay(res.fx, i, posOf);
@@ -372,6 +401,8 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
           over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(age * 1.6)})"><circle r="10" fill="${col}" opacity="0.25" filter="url(#glow)"/>${star(8, '#effff9')}</g>`;
         } else if (ev.style === 'spear') {
           over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang + 90)})"><path d="M0,-4 V18" stroke="${col}" stroke-width="6" opacity="0.35" filter="url(#glow)"/>${shard(5, 16, '#e8f7ff')}<path d="M0,6 V20" stroke="#9fd4ff" stroke-width="2"/></g>`;
+        } else if (ev.style !== 'gust') {
+          over += projectile(ev.style, x, y, ang, a, k, age, col);
         } else {
           const kk = ease(k);
           over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang)}) scale(${f1(0.8 + kk * 0.5)})" opacity="${f1(1 - kk * 0.6)}"><path d="M-8,-15 Q12,0 -8,15 Q2,0 -8,-15 Z" fill="${col}" opacity="0.55" filter="url(#glow)"/><path d="M-14,-9 Q0,-4 4,0 M-14,9 Q0,4 4,0" stroke="#effff9" stroke-width="1.4" fill="none" stroke-linecap="round"/></g>`;
@@ -401,6 +432,46 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
             const d = zigzag(p.x + 8, p.y - 150, p.x, p.y, 10, ev.t + Math.floor(age / 60));
             over += `<path d="${d}" stroke="#ffe95a" stroke-width="7" fill="none" opacity="${f1(0.4 * (1 - kk))}" filter="url(#glow)"/><path d="${d}" stroke="#ffffff" stroke-width="2" fill="none" opacity="${f1(1 - kk)}"/>`;
           }
+        }
+        if (el === 'Magma' && ev.radius > 0) {
+          // A meteor crashing down onto the centre, then embers.
+          const fall = 220;
+          if (age < fall) {
+            const kk = age / fall;
+            const x = c.x + 70 * (1 - kk);
+            const y = c.y - 170 * (1 - kk);
+            over += `<line x1="${f1(x + 30)}" y1="${f1(y - 70)}" x2="${f1(x)}" y2="${f1(y)}" stroke="#ffb347" stroke-width="7" stroke-linecap="round" opacity="0.5" filter="url(#glow)"/><circle cx="${f1(x)}" cy="${f1(y)}" r="8" fill="#7a1f0c" stroke="#ffb347" stroke-width="2.5"/>`;
+          } else over += embers(c, HEX * (ev.radius + 0.6), (age - fall) / (LIFE.strike - fall), '#ffb347', ev.t);
+        }
+        if (el === 'Light') {
+          // A pillar of light from above.
+          const kk = clamp01(age / 500);
+          const w = HEX * (0.55 + ev.radius * 1.2) * (1 - kk * 0.6);
+          over += `<rect x="${f1(c.x - w / 2)}" y="${f1(c.y - 190)}" width="${f1(w)}" height="190" fill="#fff6cc" opacity="${f1(0.35 * (1 - kk))}" filter="url(#glow)"/><rect x="${f1(c.x - w / 6)}" y="${f1(c.y - 190)}" width="${f1(w / 3)}" height="190" fill="#ffffff" opacity="${f1(0.7 * (1 - kk))}"/>`;
+        }
+        if (el === 'Earth') {
+          // Rocks bursting out of the ground.
+          for (let j = 0; j < 7; j++) {
+            const a = (j / 7) * Math.PI * 2 + ev.t;
+            const d = HEX * (0.3 + ease(k) * (ev.radius + 0.8));
+            const lift = Math.sin(k * Math.PI) * 16;
+            over += `<path transform="translate(${f1(c.x + Math.cos(a) * d)},${f1(c.y + Math.sin(a) * d * 0.7 - lift)}) rotate(${f1(j * 50 + age / 3)})" d="M-4,3 L-2,-4 L4,-2 L3,4 Z" fill="#b08452" stroke="#1d140b" stroke-width="1" opacity="${f1(1 - k * 0.8)}"/>`;
+          }
+        }
+        if (el === 'Arcane') {
+          // Arcane sigils scattering like dealt cards.
+          for (let j = 0; j < 6; j++) {
+            const a = (j / 6) * Math.PI * 2 + 0.4;
+            const d = HEX * (0.2 + ease(k) * (ev.radius * 1.4 + 0.7));
+            over += `<g transform="translate(${f1(c.x + Math.cos(a) * d)},${f1(c.y + Math.sin(a) * d)}) rotate(${f1(j * 60 + age / 2)})" opacity="${f1(1 - k)}"><rect x="-4" y="-6" width="8" height="12" rx="1.5" fill="#f6e6ff" stroke="#6a2f96" stroke-width="1.2"/><path d="M0,-3 L2,0 L0,3 L-2,0 Z" fill="#b363e0"/></g>`;
+          }
+        }
+        if (el === 'Dark') {
+          // Two crossing shadow slashes.
+          const kk = clamp01(age / 300);
+          const L = R * 1.2;
+          const d = `M${f1(c.x - L)},${f1(c.y - L * kk)} L${f1(c.x + L * (2 * kk - 1))},${f1(c.y + L * (2 * kk - 1))} M${f1(c.x + L)},${f1(c.y - L)} L${f1(c.x + L - 2 * L * kk)},${f1(c.y - L + 2 * L * kk)}`;
+          over += `<path d="${d}" stroke="#3a2c63" stroke-width="9" stroke-linecap="round" opacity="${f1(0.6 * (1 - k))}" filter="url(#glow)"/><path d="${d}" stroke="#e6dcff" stroke-width="2" stroke-linecap="round" opacity="${f1(1 - k)}"/>`;
         }
         if (el === 'Wind') over += `<g transform="translate(${f1(c.x)},${f1(c.y)}) rotate(${f1(age)})" opacity="${f1(1 - k)}">${swirlPath(HEX * (0.6 + k * (ev.radius + 0.5)), '#effff9')}</g>`;
         const rr = HEX * (0.5 + ease(k) * (ev.radius * 1.75 + 0.6));
@@ -441,6 +512,195 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
         over += `<path d="M${f1(p.x - R * 0.7)},${f1(p.y - R * 0.9)} L${f1(p.x - R * 0.2)},${f1(p.y - R * 0.3)} M${f1(p.x + R * 0.4)},${f1(p.y + R * 0.2)} L${f1(p.x + R * 0.8)},${f1(p.y + R * 0.75)}" stroke="#ffffff" stroke-width="1.6" opacity="${f1(0.8 * fade)}"/>`;
         break;
       }
+      case 'cells': {
+        const life = ev.style === 'mark' ? ev.ms + 60 : Math.max(ev.ms, 300);
+        if (age > life) break;
+        const k = age / life;
+        const el = info.get(ev.src)?.element;
+        const col = elColor(ev.src);
+        const pts = ev.cells.map(hp);
+        if (ev.style === 'mark') {
+          // A water bomb on each hex: a wobbling bubble with a closing countdown ring.
+          for (const p of pts) {
+            under += `<polygon points="${hexPts(p, HEX - 3)}" fill="${col}" opacity="${f1(0.25 + 0.3 * k)}" stroke="#eef8ff" stroke-width="2" stroke-dasharray="5 4"/>`;
+            const rr = HEX * 0.62;
+            over += `<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(rr)}" fill="none" stroke="#eef8ff" stroke-width="2.5" stroke-dasharray="${f1(2 * Math.PI * rr * (1 - k))} 999" transform="rotate(-90 ${f1(p.x)} ${f1(p.y)})" opacity="0.9"/>`;
+            const drop = Math.min(1, age / 220);
+            const wob = 1 + 0.08 * Math.sin(t / 60);
+            const by = p.y - R - 6 - 70 * (1 - drop) + Math.sin(t / 120) * 2;
+            over += `<g transform="translate(${f1(p.x)},${f1(by)}) scale(${f1(wob)},${f1(2 - wob)})"><circle r="15" fill="#3f82e6" opacity="0.35" filter="url(#glow)"/><circle r="11" fill="#3f82e6" stroke="#1d140b" stroke-width="1.6"/><path d="M-6,2 Q0,6 6,2" stroke="#a9d6ff" stroke-width="1.6" fill="none"/><circle cx="-3.6" cy="-3.8" r="3" fill="#eef8ff" opacity="0.9"/></g>`;
+            if (drop < 1) over += `<line x1="${f1(p.x)}" y1="${f1(by - 14)}" x2="${f1(p.x)}" y2="${f1(by - 44)}" stroke="#a9d6ff" stroke-width="2" opacity="0.6"/>`;
+          }
+        } else if (ev.style === 'blast') {
+          for (const p of pts) {
+            under += `<polygon points="${hexPts(p, HEX - 3)}" fill="${col}" opacity="${f1(0.4 * (1 - k))}"/>`;
+            over += `<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(HEX * (0.3 + ease(k) * 0.8))}" fill="none" stroke="${shade(col, 0.5)}" stroke-width="${f1(5 * (1 - k))}" opacity="${f1(1 - k)}"/>`;
+            for (let j = 0; j < 5; j++) {
+              const a = (j / 5) * Math.PI * 2 + p.x;
+              const d = HEX * (0.2 + ease(k) * 0.8);
+              const x = p.x + Math.cos(a) * d;
+              const y = p.y + Math.sin(a) * d - Math.sin(k * Math.PI) * 10;
+              over +=
+                el === 'Metal'
+                  ? `<path transform="translate(${f1(x)},${f1(y)}) rotate(${f1(j * 72 + age)})" d="M-1.2,-5 L1.2,-5 L1,5 L-1,5 Z" fill="#a9b3be" stroke="#1d140b" stroke-width="0.8" opacity="${f1(1 - k)}"/>`
+                  : `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(3.2 * (1 - k) + 0.6)}" fill="${el === 'Water' ? '#a9d6ff' : shade(col, 0.5)}" opacity="${f1(1 - k)}"/>`;
+            }
+          }
+        } else if (ev.style === 'quake') {
+          // Ground shaking: tinted tiles, cracks and jumping stones.
+          const q = posOf(ev.src);
+          if (q) over += `<circle cx="${f1(q.x)}" cy="${f1(q.y)}" r="${f1(R + ease(k) * HEX * 3)}" fill="none" stroke="#d8b07a" stroke-width="${f1(7 * (1 - k))}" opacity="${f1(0.8 * (1 - k))}"/>`;
+          for (const p of pts) {
+            const sh = Math.sin(t / 25 + p.x) * 2 * (1 - k);
+            under += `<polygon points="${hexPts({ x: p.x + sh, y: p.y }, HEX - 3)}" fill="#b08452" opacity="${f1(0.6 * (1 - k))}" stroke="#f1e2c6" stroke-width="1.5" stroke-opacity="${f1(0.6 * (1 - k))}"/>`;
+            under += `<path d="M${f1(p.x - HEX * 0.6)},${f1(p.y - 3)} L${f1(p.x - 6)},${f1(p.y + 4)} L${f1(p.x + 3)},${f1(p.y - 4)} L${f1(p.x + HEX * 0.6)},${f1(p.y + 3)}" stroke="#2a1c0e" stroke-width="3" fill="none" opacity="${f1(1 - k)}"/>`;
+            const lift = Math.abs(Math.sin(age / 90 + p.y)) * 9 * (1 - k);
+            over += `<path transform="translate(${f1(p.x + 8)},${f1(p.y + 6 - lift)})" d="M-3,2 L-1.5,-3 L3,-1.5 L2,3 Z" fill="#b08452" stroke="#1d140b" stroke-width="0.8" opacity="${f1(1 - k)}"/>`;
+          }
+        } else {
+          // thrust (a jet or spear driving through a line of hexes) and cone (a shockwave fanning out).
+          const a = posOf(ev.src);
+          if (!a || !pts.length) break;
+          const kk = ease(clamp01(age / (life * 0.6)));
+          const fade = 1 - clamp01((age - life * 0.6) / (life * 0.4));
+          for (const p of pts) under += `<polygon points="${hexPts(p, HEX - 4)}" fill="${col}" opacity="${f1(0.35 * fade)}"/>`;
+          if (ev.style === 'cone') {
+            const cx = pts.reduce((s2, p) => s2 + p.x, 0) / pts.length;
+            const cy = pts.reduce((s2, p) => s2 + p.y, 0) / pts.length;
+            const ang = Math.atan2(cy - a.y, cx - a.x);
+            const far = Math.max(...pts.map((p) => Math.hypot(p.x - a.x, p.y - a.y))) + HEX * 0.7;
+            const rr = R + kk * (far - R);
+            const h = Math.PI / 6 + 0.12;
+            const p1 = { x: a.x + Math.cos(ang - h) * rr, y: a.y + Math.sin(ang - h) * rr };
+            const p2 = { x: a.x + Math.cos(ang + h) * rr, y: a.y + Math.sin(ang + h) * rr };
+            const wedge = `M${f1(a.x)},${f1(a.y)} L${f1(p1.x)},${f1(p1.y)} A${f1(rr)},${f1(rr)} 0 0 1 ${f1(p2.x)},${f1(p2.y)} Z`;
+            over += `<path d="${wedge}" fill="#e3e8ee" opacity="${f1(0.28 * fade)}" stroke="#ffffff" stroke-width="1.5" stroke-opacity="${f1(0.6 * fade)}"/>`;
+            for (let j = 1; j <= 3; j++) {
+              const r2 = rr * (j / 3);
+              over += `<path d="M${f1(a.x + Math.cos(ang - h) * r2)},${f1(a.y + Math.sin(ang - h) * r2)} A${f1(r2)},${f1(r2)} 0 0 1 ${f1(a.x + Math.cos(ang + h) * r2)},${f1(a.y + Math.sin(ang + h) * r2)}" stroke="#ffffff" stroke-width="${f1(2.6 - j * 0.5)}" fill="none" opacity="${f1(fade * 0.8)}"/>`;
+            }
+          } else {
+            const last = pts[pts.length - 1];
+            const x = a.x + (last.x - a.x) * kk;
+            const y = a.y + (last.y - a.y) * kk;
+            const ang = (Math.atan2(last.y - a.y, last.x - a.x) * 180) / Math.PI;
+            const water = el === 'Water';
+            over += `<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(x)}" y2="${f1(y)}" stroke="${water ? '#3f82e6' : col}" stroke-width="${f1(10 * fade)}" stroke-linecap="round" opacity="${f1(0.45 * fade)}" filter="url(#glow)"/>`;
+            over += `<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(x)}" y2="${f1(y)}" stroke="${water ? '#eef8ff' : '#f3f3f3'}" stroke-width="${f1(3 * fade)}" stroke-linecap="round" opacity="${f1(fade)}"/>`;
+            over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang)})" opacity="${f1(fade)}"><path d="M-4,-6 L10,0 L-4,6 Q0,0 -4,-6 Z" fill="${water ? '#a9d6ff' : '#e3e8ee'}" stroke="#1d140b" stroke-width="1"/></g>`;
+          }
+        }
+        break;
+      }
+      case 'summon': {
+        const p = posOf(ev.tgt);
+        if (!p) break;
+        const k = age / LIFE.summon;
+        if (ev.summon === 'plant') {
+          // Vines curling up out of the ground.
+          for (let j = 0; j < 4; j++) {
+            const a = (j / 4) * Math.PI * 2 + 0.6;
+            const gx = p.x + Math.cos(a) * R * 0.9;
+            const gy = p.y + Math.sin(a) * R * 0.5 + 6;
+            const g = ease(clamp01(age / 500));
+            const tx = gx + Math.cos(a + 1.2) * 10 * g;
+            const ty = gy - 22 * g;
+            over += `<path d="M${f1(gx)},${f1(gy)} Q${f1(gx + Math.cos(a) * 10)},${f1(gy - 10 * g)} ${f1(tx)},${f1(ty)}" stroke="#2f7a32" stroke-width="3" fill="none" stroke-linecap="round" opacity="${f1(1 - k * 0.8)}"/>`;
+            over += `<ellipse cx="${f1(tx)}" cy="${f1(ty)}" rx="3.2" ry="1.8" fill="#b8ec8a" transform="rotate(${f1(-30 + j * 40)} ${f1(tx)} ${f1(ty)})" opacity="${f1(1 - k)}"/>`;
+          }
+        } else {
+          // A grave rift at the corpse and green soul-fire lifting the skeleton out of it.
+          const g = ev.from ? hp(ev.from) : p;
+          under += `<ellipse cx="${f1(g.x)}" cy="${f1(g.y + 6)}" rx="${f1(R * (0.6 + 0.5 * Math.min(1, age / 200)))}" ry="${f1(R * 0.3)}" fill="#14101f" opacity="${f1(0.8 * (1 - k))}" stroke="#8be04a" stroke-width="1.5"/>`;
+          for (let j = 0; j < 6; j++) {
+            const x = g.x + (j - 2.5) * 5;
+            const y = g.y + 6 - ((age / 6 + j * 17) % 40);
+            over += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(2.2 - (j % 2) * 0.6)}" fill="#8be04a" opacity="${f1(0.8 * (1 - k))}"/>`;
+          }
+          if (ev.from && (g.x !== p.x || g.y !== p.y))
+            over += `<line x1="${f1(g.x)}" y1="${f1(g.y)}" x2="${f1(p.x)}" y2="${f1(p.y)}" stroke="#8be04a" stroke-width="2" stroke-dasharray="3 4" opacity="${f1(0.6 * (1 - k))}"/>`;
+        }
+        break;
+      }
+      case 'chain': {
+        if (age > ev.ms) break;
+        const a = st.pos.get(ev.src);
+        const b = st.pos.get(ev.tgt);
+        if (!a || !b) break;
+        // Shadow chain: a dark tether with links along it.
+        const sag = 10 + 3 * Math.sin(t / 150);
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2 + sag;
+        const d = `M${f1(a.x)},${f1(a.y)} Q${f1(mx)},${f1(my)} ${f1(b.x)},${f1(b.y)}`;
+        over += `<path d="${d}" stroke="#3a2c63" stroke-width="7" fill="none" opacity="0.5" filter="url(#glow)"/><path d="${d}" stroke="#8a74c8" stroke-width="3.2" fill="none" stroke-dasharray="5 3" stroke-linecap="round"/>`;
+        break;
+      }
+      case 'field': {
+        let until = ev.ms;
+        if (ev.style === 'cage')
+          for (let j = i + 1; j < res.fx.length && res.fx[j].t <= ev.t + ev.ms; j++) {
+            const o = res.fx[j];
+            if (o.kind === 'cells' && o.style === 'blast' && o.src === ev.src) {
+              until = o.t - ev.t;
+              break;
+            }
+          }
+        if (age > until + 250) break;
+        const fade = age > until ? 1 - (age - until) / 250 : Math.min(1, age / 200);
+        const c = hp(ev.center);
+        const tiles = areaHexes(ev.center, ev.radius).map(hp);
+        if (ev.style === 'rain') {
+          for (const p of tiles) under += `<polygon points="${hexPts(p, HEX - 3)}" fill="#3f82e6" opacity="${f1(0.18 * fade)}"/>`;
+          const top = c.y - HEX * (ev.radius * 1.5 + 1.6);
+          const span = HEX * (ev.radius * 1.75 + 0.8);
+          for (let j = 0; j < 14; j++) {
+            const x = c.x - span + ((j * 0.618 * 2 * span) % (2 * span));
+            const fall = ((t / 3 + j * 37) % 70) / 70;
+            const y = top + 14 + fall * (c.y + span * 0.6 - top - 14);
+            over += `<line x1="${f1(x)}" y1="${f1(y)}" x2="${f1(x - 2)}" y2="${f1(y + 8)}" stroke="#a9d6ff" stroke-width="1.6" stroke-linecap="round" opacity="${f1(0.8 * fade)}"/>`;
+          }
+          for (let j = -2; j <= 2; j++)
+            over += `<ellipse cx="${f1(c.x + j * span * 0.4)}" cy="${f1(top + Math.abs(j) * 3)}" rx="${f1(span * 0.32)}" ry="${f1(HEX * 0.42)}" fill="${j % 2 ? '#c9dcef' : '#e6eef7'}" stroke="#5f6b78" stroke-width="1" opacity="${f1(0.92 * fade)}"/>`;
+        } else if (ev.style === 'cage') {
+          // Iron bars rising around the area.
+          const rise = ease(clamp01(age / 300));
+          for (const p of tiles) under += `<polygon points="${hexPts(p, HEX - 3)}" fill="#5f6b78" opacity="${f1(0.22 * fade)}"/>`;
+          const rr = HEX * (ev.radius * 1.75 + 0.85);
+          under += `<ellipse cx="${f1(c.x)}" cy="${f1(c.y)}" rx="${f1(rr)}" ry="${f1(rr * 0.9)}" fill="none" stroke="#a9b3be" stroke-width="3" opacity="${f1(fade)}"/>`;
+          for (let j = 0; j < 16; j++) {
+            const a = (j / 16) * Math.PI * 2;
+            const x = c.x + Math.cos(a) * rr;
+            const y = c.y + Math.sin(a) * rr * 0.9;
+            under += `<line x1="${f1(x)}" y1="${f1(y)}" x2="${f1(x)}" y2="${f1(y - 22 * rise)}" stroke="#1d140b" stroke-width="4.2" opacity="${f1(0.85 * fade)}"/><line x1="${f1(x)}" y1="${f1(y)}" x2="${f1(x)}" y2="${f1(y - 22 * rise)}" stroke="#d7dde4" stroke-width="2" opacity="${f1(0.85 * fade)}"/>`;
+          }
+        } else {
+          // Smouldering magma ground.
+          const flick = 0.5 + 0.15 * Math.sin(t / 80);
+          for (const p of tiles) {
+            under += `<polygon points="${hexPts(p, HEX - 3)}" fill="#7a1f0c" opacity="${f1(0.45 * fade)}"/><polygon points="${hexPts(p, HEX - 10)}" fill="#e0541c" opacity="${f1(flick * 0.5 * fade)}"/>`;
+          }
+          over += embers(c, HEX * (ev.radius * 1.6 + 0.6), (age % 900) / 900, '#ffb347', ev.t);
+        }
+        break;
+      }
+      case 'form': {
+        const p = posOf(ev.tgt);
+        if (!p) break;
+        const k = age / LIFE.form;
+        const molten = ev.form === 'molten';
+        // A flourish of leaves (Nature) or embers (Magma) as the unit changes shape.
+        over += `<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(R * (0.8 + k * 0.9))}" fill="none" stroke="${molten ? '#ffb347' : '#b8ec8a'}" stroke-width="${f1(5 * (1 - k))}" opacity="${f1(1 - k)}"/>`;
+        for (let j = 0; j < 8; j++) {
+          const a = (j / 8) * Math.PI * 2 + k * 2;
+          const d = R * (0.6 + k * 1.1);
+          const x = p.x + Math.cos(a) * d;
+          const y = p.y + Math.sin(a) * d - k * 8;
+          over += molten
+            ? `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(2.6 * (1 - k) + 0.6)}" fill="#ffb347" opacity="${f1(1 - k)}"/>`
+            : `<ellipse cx="${f1(x)}" cy="${f1(y)}" rx="3.6" ry="1.8" fill="#5cbf5c" stroke="#1d140b" stroke-width="0.6" transform="rotate(${f1(j * 45 + age / 2)} ${f1(x)} ${f1(y)})" opacity="${f1(1 - k)}"/>`;
+        }
+        break;
+      }
       case 'status':
         break; // drawn from the frame flags below
     }
@@ -465,7 +725,7 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
     const color = small ? '#ff9a4a' : ev.absorbed >= amount ? '#bfe3ff' : DMG_COLOR[ev.dmg];
     const pop = age < 120 ? 1 + 0.35 * (1 - age / 120) : 1;
     const jitter = ((ev.tgt * 7 + Math.round(ev.t / 10)) % 5) * 5 - 10;
-    numbers += `<text class="fx-num${small ? ' small' : ''}" x="${f1(p.x + jitter)}" y="${f1(p.y - R * 0.6 - ease(k) * 30)}" fill="${color}" opacity="${f1(k < 0.7 ? 1 : (1 - k) / 0.3)}" transform="scale(1)" style="font-size:${f1((small ? 11 : 15) * pop)}px">${Math.round(amount)}</text>`;
+    numbers += `<text class="fx-num${small ? ' small' : ''}" x="${f1(p.x + jitter)}" y="${f1(p.y - R * 0.6 - ease(k) * 30)}" fill="${color}" opacity="${f1(k < 0.7 ? 1 : (1 - k) / 0.3)}" transform="scale(1)" style="font-size:${f1((small ? 11 : ev.crit ? 19 : 15) * pop)}px">${Math.round(amount)}${ev.crit ? '!' : ''}</text>`;
   }
 
   // Lunges: shift the attacker's token.
@@ -509,6 +769,26 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
       }
       over += `<g transform="translate(${f1(p.x - R - 2)},${f1(p.y + R * 0.25)})"><circle r="7" fill="#2a1206" stroke="#ff7a2e" stroke-width="1.2"/><text class="fx-stack" text-anchor="middle" dy="0.35em" fill="#ffb27a">${e.ignite}</text></g>`;
     }
+    if (e.silenced) {
+      // A sealed rune: a circle with a bar across.
+      const sx = p.x - R * 0.55;
+      const sy = p.y - R - 8;
+      over += `<g transform="translate(${f1(sx)},${f1(sy)})"><circle r="6" fill="#1d140b" stroke="#dcb0f5" stroke-width="1.4"/><path d="M-3.6,3.6 L3.6,-3.6" stroke="#dcb0f5" stroke-width="1.6"/></g>`;
+    }
+    if (e.poisoned)
+      for (let j = 0; j < 3; j++) {
+        const kk = ((t / 700 + j / 3) % 1);
+        over += `<circle cx="${f1(p.x + (j - 1) * 8)}" cy="${f1(p.y + R * 0.4 - kk * R * 1.3)}" r="${f1(2.6 - kk)}" fill="#8be04a" stroke="#2f5a10" stroke-width="0.8" opacity="${f1(1 - kk)}"/>`;
+      }
+    if (e.bleeding)
+      for (let j = 0; j < 2; j++) {
+        const kk = ((t / 600 + j / 2) % 1);
+        const x = p.x + (j ? 7 : -6);
+        const y = p.y - R * 0.2 + kk * R;
+        over += `<path d="M${f1(x)},${f1(y - 4)} Q${f1(x + 3)},${f1(y)} ${f1(x)},${f1(y + 2)} Q${f1(x - 3)},${f1(y)} ${f1(x)},${f1(y - 4)} Z" fill="#d22a2a" stroke="#1d140b" stroke-width="0.6" opacity="${f1(1 - kk * 0.6)}"/>`;
+      }
+    if (e.polymorphed && Math.floor(t / 250) % 2 === 0)
+      over += `<g transform="translate(${f1(p.x + R * 0.7)},${f1(p.y - R * 0.8)})">${star(4, '#f6e6ff')}</g>`;
     if (e.chilled) over += `<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(R + 1)}" fill="#bfe6ff" opacity="0.28"/><circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(R + 2)}" fill="none" stroke="#dff3ff" stroke-width="1.5" stroke-dasharray="3 3"/>`;
     if (e.rooted)
       over += `<path d="M${f1(p.x - R)},${f1(p.y + R * 0.7)} q6,-14 12,0 q6,-14 12,0 q6,-14 12,0 q6,-14 12,0" stroke="#6fcf5a" stroke-width="2.5" fill="none"/>`;
@@ -601,3 +881,49 @@ export function hasFx(res: CombatResult): boolean {
   return Array.isArray(res.fx) && res.fx.length > 0;
 }
 void clamp01;
+
+/** Ability projectiles for the later elements, drawn at (x,y) heading `ang` degrees; `k` is flight progress. */
+function projectile(style: string, x: number, y: number, ang: number, a: P, k: number, age: number, col: string): string {
+  const at = (inner: string, rot = ang) => `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(rot)})">${inner}</g>`;
+  switch (style) {
+    case 'water': {
+      // A lashing whip of water from the caster to the head of the wave.
+      const mx = (a.x + x) / 2 + Math.sin(age / 40) * 8;
+      const my = (a.y + y) / 2 - 12;
+      return `<path d="M${f1(a.x)},${f1(a.y)} Q${f1(mx)},${f1(my)} ${f1(x)},${f1(y)}" stroke="#3f82e6" stroke-width="7" fill="none" stroke-linecap="round" opacity="0.55"/><path d="M${f1(a.x)},${f1(a.y)} Q${f1(mx)},${f1(my)} ${f1(x)},${f1(y)}" stroke="#eef8ff" stroke-width="2" fill="none" stroke-linecap="round"/>` + at(`<circle r="5" fill="#a9d6ff" stroke="#1d140b" stroke-width="1"/>`);
+    }
+    case 'ring':
+      // A spinning ring: molten rock (Magma Assassin) or a steel chakram (Metal Slayer's blade), in the thrower's colour.
+      return at(`<circle r="9" fill="none" stroke="${col}" stroke-width="6" opacity="0.4" filter="url(#glow)"/><circle r="8" fill="none" stroke="#1d140b" stroke-width="4.4"/><circle r="8" fill="none" stroke="${shade(col, 0.35)}" stroke-width="2.4" stroke-dasharray="6 3"/>`, age * 1.4);
+    case 'magma':
+      return at(`<path d="M-26,0 H-4" stroke="#ffb347" stroke-width="6" opacity="0.4" stroke-linecap="round" filter="url(#glow)"/><circle r="6.5" fill="#7a1f0c" stroke="#ffb347" stroke-width="2"/><circle cx="1.5" cy="-1.5" r="2.2" fill="#fff0a8"/>`);
+    case 'missile': {
+      // An arcane bolt trailing sparkles.
+      let tr = '';
+      for (let j = 1; j <= 3; j++) tr += `<g transform="translate(${-j * 8},${f1(Math.sin(age / 50 + j) * 3)})" opacity="${f1(1 - j * 0.28)}">${star(2.5, '#dcb0f5')}</g>`;
+      return at(`${tr}<circle r="9" fill="#b363e0" opacity="0.35" filter="url(#glow)"/><path d="M-6,0 L0,-5 L7,0 L0,5 Z" fill="#f6e6ff" stroke="#6a2f96" stroke-width="1.2"/>`);
+    }
+    case 'dart':
+      // A thorn (Nature) or a steel spike (Metal).
+      return at(`<path d="M-14,0 H2" stroke="${col}" stroke-width="3" opacity="0.4" stroke-linecap="round"/><path d="M-8,-2 L8,0 L-8,2 Z" fill="${shade(col, 0.3)}" stroke="#1d140b" stroke-width="1"/>`);
+    case 'orb':
+      return at(`<circle r="10" fill="#fff2b0" opacity="0.45" filter="url(#glow)"/><circle r="5" fill="#ffffff" stroke="#f2d36b" stroke-width="1.5"/>`, 0);
+    case 'grave': {
+      // A wailing shadow-skull wisp.
+      return at(`<path d="M-24,0 Q-14,-7 -4,0 Q-14,7 -24,0 Z" fill="#3a2c63" opacity="0.6"/><circle r="8" fill="#3a2c63" opacity="0.45" filter="url(#glow)"/><circle r="5.5" fill="#efe6cf" stroke="#1d140b" stroke-width="1"/><circle cx="1.5" cy="-1.8" r="1.2" fill="#1d140b"/><circle cx="1.5" cy="1.8" r="1.2" fill="#1d140b"/>`);
+    }
+    default:
+      return at(`<circle r="5" fill="${col}"/>`);
+  }
+}
+
+/** Embers rising and spreading from `c` within radius `r`; `k` is 0..1. */
+function embers(c: P, r: number, k: number, color: string, seed: number): string {
+  let s = '';
+  for (let j = 0; j < 10; j++) {
+    const a = Math.sin(seed * 0.013 + j * 2.4) * Math.PI;
+    const d = r * (0.2 + 0.8 * ((j * 0.37) % 1)) * (0.5 + 0.5 * k);
+    s += `<circle cx="${f1(c.x + Math.cos(a) * d)}" cy="${f1(c.y + Math.sin(a) * d * 0.7 - k * 20)}" r="${f1(2.4 * (1 - k) + 0.6)}" fill="${color}" opacity="${f1(1 - k)}"/>`;
+  }
+  return s;
+}

@@ -5,6 +5,7 @@
  */
 import type { Element, PairingKey, UnitClass } from '@autochess/engine';
 import { EL_COLOR, shade } from './art.ts';
+import { MORE } from './figures.ts';
 
 const INK = '#1d140b';
 const FL = { core: '#fff0a8', hot: '#ffc93c', mid: '#ff7a2e', deep: '#d8341a' };
@@ -353,13 +354,15 @@ const SPECIAL: Partial<Record<PairingKey, Portrait>> = {
 };
 
 export function hasSpecialPortrait(key: PairingKey): boolean {
-  return key in SPECIAL;
+  return key in SPECIAL || key in MORE;
 }
 
 /** Portrait markup in the -12..12 box. The caller scales it and clips it to the face circle. */
 export function portrait(element: Element, cls: UnitClass): string {
   const key = `${element}/${cls}` as PairingKey;
   const c = EL_COLOR[element];
+  const more = MORE[key];
+  if (!SPECIAL[key] && more) return more();
   const fn = SPECIAL[key] ?? GENERIC[cls];
   return fn(shade(c, 0.35), shade(c, 0.65));
 }

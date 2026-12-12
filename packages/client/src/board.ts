@@ -90,7 +90,7 @@ export function boardSvg(tokens: BoardToken[], opts: BoardOpts = {}): string {
   const sorted = [...tokens].sort((a, b) => (a.px?.y ?? hexCenter(a.hex).y) - (b.px?.y ?? hexCenter(b.hex).y));
   for (const t of sorted) {
     const p = t.px ?? hexCenter(t.hex);
-    s += tokenSvg({ ...t, x: p.x, y: p.y, r: HEX * 0.7 });
+    s += tokenSvg({ ...t, x: p.x, y: p.y, r: HEX * (t.summon ? 0.5 : 0.7) });
   }
   if (opts.overlay) s += `<g class="fx-over">${opts.overlay}</g>`;
   return s + '</svg>';
@@ -143,9 +143,29 @@ export function replayTokens(res: CombatResult, t: number, flip: boolean): Repla
       tokens.push({ id: e.id, hex: ha, px, team, statue: true, hp: e.hp / e.maxHp, title: 'Earth Statue' });
       continue;
     }
+    if (sum.key === 'Summon' && sum.summon) {
+      const owner = byId.get(sum.summon.owner);
+      if (!owner || owner.key === 'Statue' || owner.key === 'Summon') continue;
+      const { element, cls } = parsePairingKey(owner.key);
+      tokens.push({
+        id: e.id,
+        hex: ha,
+        px,
+        team,
+        element,
+        cls,
+        summon: sum.summon.kind,
+        hp: e.hp / e.maxHp,
+        shield: e.shield / e.maxHp,
+        title: `${sum.label} (${owner.label})`,
+      });
+      continue;
+    }
     const { element, cls } = parsePairingKey(sum.key);
     tokens.push({
       id: e.id,
+      form: e.form,
+      poly: e.polymorphed,
       hex: ha,
       px,
       team,

@@ -5,6 +5,7 @@
  */
 import type { Element, UnitClass } from '@autochess/engine';
 import { portrait } from './portraits.ts';
+import { FORMS, PAPER_FROG, PLANT, SKELETON } from './figures.ts';
 
 export const EL_COLOR: Record<Element, string> = {
   Fire: '#ef5a3c',
@@ -184,6 +185,12 @@ export interface TokenOpts {
   drag?: string;
   title?: string;
   faded?: boolean;
+  /** A summoned plant or skeleton (drawn smaller, in the owner's element). */
+  summon?: 'plant' | 'skeleton';
+  /** Current transformation (Nature animal forms, Magma molten shell). */
+  form?: string;
+  /** Polymorphed into a paper frog. */
+  poly?: boolean;
 }
 
 /** One unit token as an SVG group: a gilded medallion with the element's enamel and the class emblem. */
@@ -206,7 +213,14 @@ export function tokenSvg(o: TokenOpts): string {
     s += `<circle r="${r - 1.2}" fill="none" stroke="${GOLD}" stroke-width="1.6"/>`;
     s += `<circle r="${r - 3}" fill="url(#g-${o.element})"/>`;
     const k = (r - 3) / 11.4;
-    s += `<g transform="scale(${k.toFixed(3)})" clip-path="url(#face-clip)">${portrait(o.element, o.cls)}</g>`;
+    const fig = o.poly
+      ? PAPER_FROG()
+      : o.summon
+        ? (o.summon === 'plant' ? PLANT : SKELETON)()
+        : o.form && FORMS[o.form]
+          ? FORMS[o.form]()
+          : portrait(o.element, o.cls);
+    s += `<g transform="scale(${k.toFixed(3)})" clip-path="url(#face-clip)">${fig}</g>`;
     // Element sigil badge (top-left).
     const br = r * 0.32;
     s += `<g transform="translate(${(-r * 0.74).toFixed(1)},${(-r * 0.74).toFixed(1)})"><circle r="${br}" fill="${EL_COLOR[o.element]}" stroke="${INK}" stroke-width="1.6"/><g transform="scale(${((br * 0.72) / 12).toFixed(3)})">${ELEMENT_SIGIL[o.element](INK, shade(EL_COLOR[o.element], 0.4))}</g></g>`;
