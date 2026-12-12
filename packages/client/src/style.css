@@ -753,3 +753,71 @@ svg.board { filter: none; }
 .round-banner.pvp .rb-title { color: #f2a48c; }
 .logo h1 { animation: none; }
 .sold { background: #0e0b08e0; color: #8f826b; }
+
+/* ======================================================================
+   Unit info card, trait card, all-traits list, battle report.
+   ====================================================================== */
+.unit-card {
+  position: fixed; left: 0; top: 0; z-index: 80; width: 340px; pointer-events: none;
+  background: var(--surface-2); border: 1px solid var(--edge-strong); border-radius: 12px; padding: 12px 14px;
+  box-shadow: 0 16px 40px #000d; font-size: 12.5px; line-height: 1.45;
+  opacity: 0; visibility: hidden; transition: opacity 0.12s;
+}
+.unit-card.show { opacity: 1; visibility: visible; }
+.uc-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.uc-head svg { flex: none; }
+.uc-name { font-family: var(--serif); font-size: 16px; font-weight: 700; color: #fff; }
+.uc-tags { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.uc-tags span { margin-right: 6px; }
+.uc-lvl { margin-left: auto; color: var(--gold); font-weight: 700; }
+.uc-desc { color: #cdbf9f; font-style: italic; font-size: 11.5px; margin-top: 3px; }
+.uc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--edge); border-radius: 8px; }
+.uc-stat { display: flex; justify-content: space-between; color: var(--muted); }
+.uc-stat b { color: #f1e8d6; font-variant-numeric: tabular-nums; }
+.uc-stat.hp b { color: #7fe0a0; }
+.uc-stat.ap b { color: #f0b27a; }
+.uc-ab { margin-top: 10px; }
+.uc-ab-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.uc-ab-head b { font-family: var(--serif); font-size: 14px; color: var(--gold); }
+.uc-ab-head span { margin-left: auto; font-size: 11px; color: var(--muted); }
+.uc-ab p { margin: 0 0 6px; color: #e4d9c3; }
+.uc-ab .formula { color: #fff; background: #2a2118; border: 1px solid var(--edge); border-radius: 4px; padding: 0 4px; font-weight: 700; white-space: nowrap; }
+.uc-note { color: var(--muted); font-style: italic; }
+.trait-card { width: 316px; }
+.trait-card .tt-head b { color: var(--tc); }
+.unit-card .t-tip, .trait-card ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.trait-card li { display: grid; grid-template-columns: 26px 1fr; gap: 6px; color: #8f836d; }
+.trait-card li b { text-align: center; background: #241d15; border-radius: 4px; color: #a3967f; height: 18px; line-height: 18px; }
+.trait-card li.active { color: #f3ead6; }
+.trait-card li.active b { background: var(--gold); color: #140e08; }
+.offer-head { cursor: help; }
+
+.all-traits { margin-top: 10px; }
+.at-head { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.at-head span { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; opacity: 0.8; }
+.at-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.trait-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px 3px 5px; border-radius: 999px; background: var(--bg); border: 1px solid var(--edge); font-size: 11.5px; color: #d8cbb0; cursor: help; transition: border-color 0.12s; }
+.trait-chip:hover, .trait-chip:focus { border-color: var(--gold); outline: none; }
+
+/* battle report */
+.br { margin-bottom: 12px; }
+.br-tabs { display: flex; gap: 4px; padding: 3px; background: var(--bg); border: 1px solid var(--edge); border-radius: 9px; margin-bottom: 10px; }
+.br-tab { flex: 1; padding: 5px 0; border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.br-tab:hover { color: #f1e8d6; }
+.br-tab.sel { background: var(--surface-2); color: var(--gold); box-shadow: inset 0 0 0 1px var(--edge-strong); }
+.br-group + .br-group { margin-top: 10px; }
+.br-group .mg-head { display: flex; justify-content: space-between; }
+.br-group .mg-head span { color: var(--muted); font-family: inherit; letter-spacing: 0; }
+.br-row { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: help; }
+.br-row.dead { opacity: 0.5; }
+.br-row svg { flex: none; }
+.br-main { flex: 1; min-width: 0; }
+.br-top { display: flex; justify-content: space-between; font-size: 12px; }
+.br-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #e4d9c3; }
+.br-top b { font-variant-numeric: tabular-nums; }
+.br-bar { height: 5px; background: #0a0806; border-radius: 3px; overflow: hidden; margin-top: 2px; }
+.br-bar i { display: block; height: 100%; border-radius: 3px; transition: width 0.25s; }
+.br-bar i.dealt { background: linear-gradient(90deg, #b8562f, #f0904a); }
+.br-bar i.taken { background: linear-gradient(90deg, #5a6a7a, #9fb4c8); }
+.br-bar i.support { background: linear-gradient(90deg, #3f8a5a, #7fe0a0); }
+.br-sum { width: 26px; height: 26px; display: grid; place-items: center; color: var(--gold); }

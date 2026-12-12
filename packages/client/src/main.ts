@@ -58,6 +58,7 @@ import { EL_COLOR, classIcon, elementDot, tokenDefs, tokenSvg, type TokenOpts } 
 import { boardSvg, replayTokens, teamTokens, type BoardToken } from './board.ts';
 import { combatFx } from './fx.ts';
 import { traitInfo } from './traitInfo.ts';
+import { abilityHtml, TRAIT_TEXT } from './unitText.ts';
 
 const cfg = DEFAULT_CONFIG;
 const app = document.getElementById('app')!;
@@ -102,6 +103,29 @@ function miniToken(o: Omit<TokenOpts, 'x' | 'y' | 'r'>, size = 52): string {
 
 // ------------------------------------------------------------------ traits
 
+function traitTipBody(x: TraitStatus, tier: number): string {
+  const icon = isElement(x.name) ? elementDot(x.name, 14) : classIcon(x.name as UnitClass, 15);
+  const info = traitInfo(x.name, cfg);
+  const tierRows = info.tiers
+    .map((txt, i) => {
+      const active = info.cumulative ? i <= tier : i === tier;
+      return `<li class="${active ? 'active' : ''}"><b>${x.thresholds[i] ?? ''}</b><span>${esc(txt)}</span></li>`;
+    })
+    .join('');
+  return `<div class="tt-head" style="--tc:${isElement(x.name) ? EL_COLOR[x.name] : '#e9dcc0'}">${icon}<b>${x.name}</b><span>${x.points} pt${x.points === 1 ? '' : 's'}${x.next !== null ? ` · next at ${x.next}` : ''}</span></div>
+      <div class="tt-counts">${esc(info.counts)}</div>
+      <ul>${tierRows}</ul>
+      ${info.note ? `<div class="tt-note">${esc(info.note)}</div>` : ''}
+      ${x.note ? `<div class="tt-note">${esc(x.note)}</div>` : ''}`;
+}
+
+/** Trait status for the floating trait card: the viewed player's, or an empty team's. */
+function traitStatusFor(name: string): TraitStatus | null {
+  const m = ui.screen === 'match' ? ui.match : null;
+  const t = m ? playerTraits(m, m.players[ui.inspect ?? 0]) : computeTraits([], cfg);
+  return (t.byName as Record<string, TraitStatus>)[name] ?? null;
+}
+
 function traitRow(x: TraitStatus, tierOverride?: number, extra = ''): string {
   const tier = tierOverride ?? x.tier;
   const on = tier >= 0;
@@ -115,13 +139,8 @@ function traitRow(x: TraitStatus, tierOverride?: number, extra = ''): string {
       return `<li class="${active ? 'active' : ''}"><b>${x.thresholds[i] ?? ''}</b><span>${esc(txt)}</span></li>`;
     })
     .join('');
-  const tip = `<div class="t-tip" role="tooltip">
-      <div class="tt-head">${icon}<b>${x.name}</b><span>${x.points} pt${x.points === 1 ? '' : 's'}${x.next !== null ? ` · next at ${x.next}` : ''}</span></div>
-      <div class="tt-counts">${esc(info.counts)}</div>
-      <ul>${tierRows}</ul>
-      ${info.note ? `<div class="tt-note">${esc(info.note)}</div>` : ''}
-      ${x.note ? `<div class="tt-note">${esc(x.note)}</div>` : ''}
-    </div>`;
+  const tip = `<div class="t-tip" role="tooltip">${traitTipBody(x, tier)}</div>`;
+  void tierRows;
   return `<div class="trait ${on ? 'on' : 'off'}" style="--tc:${color}" tabindex="0">${tip}
     <span class="t-icon">${icon}</span>
     <span class="t-name">${x.name}</span>
@@ -135,7 +154,15 @@ function traitsHtml(t: TeamTraits, meters?: Frame['meters'][0]): string {
   const rows = Object.values(t.byName)
     .filter((x) => x.points > 0 || (t.counts[x.name] ?? 0) > 0)
     .sort((a, b) => b.tier - a.tier || b.points - a.points);
-  if (!rows.length) return '<div class="empty">Field units to light up traits</div>';
+  const rest = meters
+    ? ''
+    : Object.values(t.byName)
+        .filter((x) => !rows.includes(x))
+        .sort((a, b) => Number(isElement(b.name)) - Number(isElement(a.name)) || a.name.localeCompare(b.name))
+        .map((x) => `<span class="trait-chip" data-trait="${x.name}" tabindex="0">${isElement(x.name) ? elementDot(x.name, 13) : classIcon(x.name as UnitClass, 14)}${x.name}</span>`)
+        .join('');
+  const allHtml = rest ? `<div class="all-traits"><div class="at-head">${rows.length ? 'Other traits' : 'All traits'} <span>hover for details</span></div><div class="at-grid">${rest}</div></div>` : '';
+  if (!rows.length) return `<div class="empty">Field units to light up traits</div>${allHtml}`;
   return rows
     .map((x) => {
       let tier: number | undefined;
@@ -156,7 +183,7 @@ function traitsHtml(t: TeamTraits, meters?: Frame['meters'][0]): string {
       }
       return traitRow(x, tier, extra);
     })
-    .join('');
+    .join('') + allHtml;
 }
 
 // ------------------------------------------------------------------ drag and drop
@@ -265,7 +292,7 @@ function drawReplay(force = false): void {
   const play = document.getElementById('rp-play');
   if (play) play.textContent = r.playing ? '❚❚' : '▶';
   const m = document.getElementById('meters-host');
-  if (m && (force || ((Math.abs(r.t - r.lastMeters) > 250 || !r.playing) && !m.matches(':hover')))) {
+  if (m && (force || (r.t !== r.lastMeters && (Math.abs(r.t - r.lastMeters) > 250 || !r.playing) && !m.matches(':hover')))) {
     m.innerHTML = r.meters(frame);
     r.lastMeters = r.t;
   }
@@ -513,11 +540,11 @@ function shopHtml(m: MatchState, me: PlayerState, done: boolean): string {
         const key = pairingKey(o.element, c);
         const price = priceFor(me, key, m.config);
         const own = owned.has(key);
-        return `<button class="cls-btn ${own ? 'owned' : ''} ${price > me.gold ? 'poor' : ''}" data-buy="${i}:${c}" ${o.used || !can ? 'disabled' : ''} title="${o.element} ${c}${own ? ' (upgrade)' : ''} · ${price} gold">
+        return `<button class="cls-btn ${own ? 'owned' : ''} ${price > me.gold ? 'poor' : ''}" data-buy="${i}:${c}" data-unit="${key}|1" ${o.used || !can ? 'disabled' : ''}>
           ${classIcon(c, 18)}<span>${price}${own ? '↑' : ''}</span></button>`;
       }).join('');
       return `<div class="offer ${o.used ? 'used' : ''}" style="--ec:${EL_COLOR[o.element]}">
-        <div class="offer-head">${elementDot(o.element, 16)}<b>${o.element}</b><span class="muted">${m.pool[o.element]} left</span></div>
+        <div class="offer-head" data-trait="${o.element}">${elementDot(o.element, 16)}<b>${o.element}</b><span class="muted">${m.pool[o.element]} left</span></div>
         <div class="offer-classes">${classes}</div>
         ${o.used ? '<div class="sold">SOLD</div>' : ''}
       </div>`;
@@ -595,7 +622,7 @@ function renderMatch(): void {
       const u = me.units.find((x) => x.bench === i);
       if (!u) return `<div class="slot" data-bench="${i}"></div>`;
       const { element, cls } = parsePairingKey(u.key);
-      return `<div class="slot filled ${u.uid === ui.selected ? 'sel' : ''} ${u.uid === feel.flashUid && Date.now() < feel.flashUntil ? 'pop' : ''}" data-bench="${i}" data-drag="u:${u.uid}" title="${unitName(u.key)} · Lv ${u.level}">${miniToken({ team: 0, element, cls, level: u.level, selected: u.uid === ui.selected }, 54)}</div>`;
+      return `<div class="slot filled ${u.uid === ui.selected ? 'sel' : ''} ${u.uid === feel.flashUid && Date.now() < feel.flashUntil ? 'pop' : ''}" data-bench="${i}" data-drag="u:${u.uid}" data-unit="${u.key}|${u.level}">${miniToken({ team: 0, element, cls, level: u.level, selected: u.uid === ui.selected }, 54)}</div>`;
     }).join('');
     const sel = ui.selected ? me.units.find((u) => u.uid === ui.selected) : null;
     const statueTray = Array.from({ length: statues }, (_, i) => {
@@ -635,7 +662,7 @@ function renderMatch(): void {
       <main class="arena">
         <aside class="side left">
           <div class="panel"><h3>Players</h3><div class="players">${playersHtml(m)}</div></div>
-          ${mine && !fighting ? `<div class="panel last"><h3>Last fight</h3><div class="muted">${esc(mine.summary)}</div><button class="chip" id="rewatch">Watch replay</button></div>` : ''}
+          ${mine && !fighting ? `<div class="panel last"><h3>Last fight</h3><div class="muted">${esc(mine.summary)}</div>${lastFight && lastFight.rec === mine ? battleReportHtml(lastFight.result, lastFight.result.durationMs, mine.side, mine.side === 0 ? ['You', 'Enemy'] : ['Enemy', 'You'], true) : ''}<button class="chip" id="rewatch">Watch replay</button></div>` : ''}
         </aside>
         <section class="center">
           <div class="board-frame">
@@ -646,7 +673,7 @@ function renderMatch(): void {
           ${dock}
         </section>
         <aside class="side right">
-          <div class="panel"><h3>${fighting ? 'Combat meters' : `Traits${inspectP ? ` · ${esc(inspectP.name)}` : ''}`}</h3><div id="meters-host" class="traits">${fighting ? '' : traitsHtml(traits)}</div></div>
+          <div class="panel"><h3>${fighting ? 'Battle report' : `Traits${inspectP ? ` · ${esc(inspectP.name)}` : ''}`}</h3><div id="meters-host" class="traits">${fighting ? '' : traitsHtml(traits)}</div></div>
           <div class="panel"><h3>Champion</h3>${champHtml}<div class="champ-sub">Champion class per element</div>${champRolls}</div>
           <div class="panel"><h3>Element pools</h3>${poolsHtml(m)}</div>
         </aside>
@@ -690,11 +717,181 @@ function roundLogHtml(log: MatchState['history'][0]): string {
       Pools at lock: ${ELEMENTS.map((e) => `${e} ${log.poolsAtLock[e]}`).join(' · ')}</div></details>`;
 }
 
+// ------------------------------------------------------------------ unit info card
+
+function activeRoster(): Roster {
+  return ui.screen === 'practice' ? practice.roster : (ui.match?.roster ?? practice.roster);
+}
+
+function unitCardHtml(key: PairingKey, level: number): string {
+  const { element, cls } = parsePairingKey(key);
+  const def = activeRoster().units.find((u) => u.element === element && u.cls === cls);
+  const mult = (level + 3) / 4;
+  const head = `<div class="uc-head">${miniToken({ team: 0, element, cls, level }, 46)}<div><div class="uc-name">${def?.label ?? `${element} ${cls}`}</div>
+    <div class="uc-tags">${elementDot(element, 12)}<span>${element}</span>${classIcon(cls, 13)}<span>${cls}</span><span class="uc-lvl">Level ${level}</span></div>
+    ${def?.description ? `<div class="uc-desc">${esc(def.description)}</div>` : ''}</div></div>`;
+  if (!def || def.placeholder) return `${head}<div class="uc-note">Placeholder: this unit does nothing in combat yet.</div>`;
+  const stat = (label: string, v: string, cls2 = '') => `<div class="uc-stat ${cls2}"><span>${label}</span><b>${v}</b></div>`;
+  const cd = def.cooldownMs > 0 ? `${(def.startCooldownMs / 1000).toFixed(1).replace('.0', '')}s, then every ${(def.cooldownMs / 1000).toFixed(1).replace('.0', '')}s` : def.ability.kind === 'passive' ? 'Passive' : '—';
+  const stats = `<div class="uc-stats">
+    ${stat('Health', String(Math.round(def.health * mult)), 'hp')}
+    ${stat('Attack Power', String(Math.round(def.attackPower * mult)), 'ap')}
+    ${stat('Armor', String(def.armor))}
+    ${stat('Magic Resist', String(def.magicResist))}
+    ${stat('Attack Speed', def.attackSpeed.toFixed(2))}
+    ${stat('Range', `${def.range} hex${def.range === 1 ? '' : 'es'}`)}
+  </div>`;
+  const text = abilityHtml(element, cls, level, esc);
+  const ability = `<div class="uc-ab"><div class="uc-ab-head"><b>${esc(def.ability.label ?? "Ability")}</b><span>${def.ability.kind === 'passive' ? 'Passive' : `Cast at ${cd}`}</span></div>${text ?? '<p class="muted">No description in the design document yet.</p>'}</div>`;
+  return head + stats + ability;
+}
+
+const cardEl = document.createElement('div');
+cardEl.className = 'unit-card';
+document.body.appendChild(cardEl);
+let cardKey = '';
+
+function unitAtPoint(x: number, y: number): string | null {
+  const el = document.elementFromPoint(x, y) as HTMLElement | null;
+  if (!el || document.body.classList.contains('dragging')) return null;
+  const direct = el.closest<HTMLElement>('[data-unit]');
+  if (direct && !(direct instanceof SVGElement)) return direct.dataset.unit ?? null;
+  // Board tokens ignore the pointer, so find the nearest token under it.
+  const svg = el.closest('svg.board') as SVGSVGElement | null;
+  if (!svg) return null;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return null;
+  const pt = new DOMPoint(x, y).matrixTransform(ctm.inverse());
+  let best: string | null = null;
+  let bestD = 26 * 26;
+  svg.querySelectorAll<SVGGElement>('g.token[data-unit]').forEach((g) => {
+    const m = /translate\(([-\d.]+),([-\d.]+)\)/.exec(g.getAttribute('transform') ?? '');
+    if (!m) return;
+    const d = (Number(m[1]) - pt.x) ** 2 + (Number(m[2]) - pt.y) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = g.getAttribute('data-unit');
+    }
+  });
+  return best;
+}
+
+function traitAtPoint(x: number, y: number): string | null {
+  const el = document.elementFromPoint(x, y) as HTMLElement | null;
+  return el?.closest<HTMLElement>('[data-trait]')?.dataset.trait ?? null;
+}
+
+document.addEventListener('pointermove', (ev) => {
+  const trait = ev.pointerType === 'mouse' ? traitAtPoint(ev.clientX, ev.clientY) : null;
+  const key = trait ? `trait:${trait}` : ev.pointerType === 'mouse' ? unitAtPoint(ev.clientX, ev.clientY) : null;
+  if (!key) {
+    cardEl.classList.remove('show');
+    cardKey = '';
+    return;
+  }
+  if (key !== cardKey) {
+    if (trait) {
+      const st = traitStatusFor(trait);
+      cardEl.innerHTML = st ? `<div class="trait-card">${traitTipBody(st, st.tier)}</div>` : '';
+    } else {
+      const [k, lvl] = key.split('|');
+      cardEl.innerHTML = unitCardHtml(k as PairingKey, Number(lvl) || 1);
+    }
+    cardKey = key;
+  }
+  cardEl.classList.add('show');
+  const w = cardEl.offsetWidth;
+  const h = cardEl.offsetHeight;
+  let x = ev.clientX + 18;
+  let y = ev.clientY + 14;
+  if (x + w > window.innerWidth - 8) x = ev.clientX - w - 18;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, window.innerHeight - h - 8);
+  cardEl.style.transform = `translate(${x}px, ${y}px)`;
+});
+document.addEventListener('pointerdown', () => cardEl.classList.remove('show'));
+
+// ------------------------------------------------------------------ battle report
+
+type StatTab = 'dealt' | 'taken' | 'support';
+interface UnitStats { dealt: number; taken: number; support: number }
+const STAT_TABS: [StatTab, string, string][] = [
+  ['dealt', 'Damage', 'Damage dealt'],
+  ['taken', 'Tanked', 'Damage taken, including damage absorbed by shields'],
+  ['support', 'Support', 'Healing and shielding given to allies or self'],
+];
+let statTab: StatTab = 'dealt';
+let lastFight: { rec: FightRecord; result: CombatResult } | null = null;
+
+function unitStats(res: CombatResult, t: number): Map<number, UnitStats> {
+  const m = new Map<number, UnitStats>();
+  const get = (id: number) => m.get(id) ?? (m.set(id, { dealt: 0, taken: 0, support: 0 }), m.get(id)!);
+  for (const f of res.fx) {
+    if (f.t > t) break;
+    if (f.kind === 'hit') {
+      const v = f.amount + f.absorbed;
+      get(f.src).dealt += v;
+      get(f.tgt).taken += v;
+    } else if (f.kind === 'heal' || f.kind === 'shield') get(f.src).support += f.amount;
+  }
+  return m;
+}
+
+const fmt = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
+
+function battleReportHtml(res: CombatResult, t: number, mySide: 0 | 1 | null, names: [string, string], compact = false): string {
+  const stats = unitStats(res, t);
+  const ents = res.entities.filter((e) => e.key !== 'Statue');
+  const alive = new Map<number, boolean>();
+  const frame = res.frames.length ? res.frames[Math.min(res.frames.length - 1, Math.max(0, res.frames.findIndex((f) => f.t > t) - 1))] ?? res.frames[res.frames.length - 1] : null;
+  for (const fe of frame?.entities ?? []) alive.set(fe.id, fe.alive);
+  const val = (id: number) => stats.get(id)?.[statTab] ?? 0;
+  const max = Math.max(1, ...ents.map((e) => val(e.id)));
+  const teamOrder: (0 | 1)[] = (mySide === 1 ? [1, 0] : [0, 1]).slice(0, compact ? 1 : 2) as (0 | 1)[];
+  const groups = teamOrder
+    .map((team, gi) => {
+      const rows = ents
+        .filter((e) => e.team === team)
+        .sort((a, b) => val(b.id) - val(a.id) || a.id - b.id)
+        .map((e) => {
+          const v = val(e.id);
+          let tok: string;
+          let name: string;
+          if (e.key === 'Summon') {
+            tok = `<span class="br-sum">✦</span>`;
+            name = esc(e.label);
+          } else {
+            const { element, cls } = parsePairingKey(e.key as PairingKey);
+            tok = miniToken({ team: gi === 0 ? 0 : 1, element, cls, level: e.level, champion: e.champion }, 26);
+            name = `${element} ${cls}`;
+          }
+          const dead = alive.get(e.id) === false;
+          return `<div class="br-row ${dead ? 'dead' : ''}" ${e.key !== 'Summon' ? `data-unit="${e.key}|${e.level}"` : ''}>
+            ${tok}<div class="br-main"><div class="br-top"><span class="br-name">${name}</span><b>${fmt(v)}</b></div>
+            <div class="br-bar"><i class="${statTab}" style="width:${((v / max) * 100).toFixed(1)}%"></i></div></div></div>`;
+        })
+        .join('');
+      const total = ents.filter((e) => e.team === team).reduce((a, e) => a + val(e.id), 0);
+      return `<div class="br-group"><div class="mg-head ${gi === 0 ? 'you' : 'them'}">${esc(names[team])}<span>${fmt(total)}</span></div>${rows || '<div class="empty">No units</div>'}</div>`;
+    })
+    .join('');
+  const tabs = STAT_TABS.map(([k, label, tip]) => `<button class="br-tab ${statTab === k ? 'sel' : ''}" data-stat-tab="${k}" title="${tip}">${label}</button>`).join('');
+  return `<div class="br"><div class="br-tabs">${tabs}</div>${groups}</div>`;
+}
+
+document.addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-stat-tab]');
+  if (!b) return;
+  statTab = b.dataset.statTab as StatTab;
+  if (replay) drawReplay(true);
+  else render();
+});
+
 function matchMeters(res: CombatResult, side: 0 | 1) {
   const them = (1 - side) as 0 | 1;
   return (frame: Frame) =>
-    `<div class="meter-group"><div class="mg-head you">You</div>${traitsHtml(res.traits[side], frame.meters[side])}</div>
-     <div class="meter-group"><div class="mg-head them">Enemy</div>${traitsHtml(res.traits[them], frame.meters[them])}</div>
+    `${battleReportHtml(res, replay?.t ?? res.durationMs, side, side === 0 ? ['You', 'Enemy'] : ['Enemy', 'You'])}
+     <div class="meter-group"><div class="mg-head you">Your traits</div>${traitsHtml(res.traits[side], frame.meters[side])}</div>
+     <div class="meter-group"><div class="mg-head them">Enemy traits</div>${traitsHtml(res.traits[them], frame.meters[them])}</div>
      <details class="combat-log"><summary>Combat log (${res.log.length})</summary><div class="log">${res.log.map((l) => `[${(l.t / 1000).toFixed(2)}] ${esc(l.text)}`).join('<br>') || 'Nothing happened.'}</div></details>`;
 }
 
@@ -720,6 +917,7 @@ function showFight(rec: FightRecord): void {
   const m = ui.match!;
   const result = replayFight(m, rec, true);
   ui.fight = { rec, result };
+  lastFight = { rec, result };
   ui.inspect = null;
   render();
 }
@@ -959,7 +1157,7 @@ function renderPractice(): void {
           ${fighting ? practiceResult(P.result!) : ''}
         </section>
         <aside class="side right">
-          <div class="panel"><h3>${fighting ? 'Combat meters' : 'Traits'}</h3><div id="meters-host" class="traits">${
+          <div class="panel"><h3>${fighting ? 'Battle report' : 'Traits'}</h3><div id="meters-host" class="traits">${
             fighting ? '' : `<div class="meter-group"><div class="mg-head you">Blue</div>${traitsHtml(traits[0])}</div><div class="meter-group"><div class="mg-head them">Red</div>${traitsHtml(traits[1])}</div>`
           }</div></div>
           <div class="panel"><h3>Champion class per element</h3><div class="champ-rolls">${ELEMENTS.map(
@@ -983,7 +1181,8 @@ function practiceResult(res: CombatResult): string {
 
 function practiceMeters(res: CombatResult) {
   return (frame: Frame) =>
-    `<div class="meter-group"><div class="mg-head you">Blue</div>${traitsHtml(res.traits[0], frame.meters[0])}</div>
+    `${battleReportHtml(res, replay?.t ?? res.durationMs, null, ['Blue', 'Red'])}
+     <div class="meter-group"><div class="mg-head you">Blue traits</div>${traitsHtml(res.traits[0], frame.meters[0])}</div>
      <div class="meter-group"><div class="mg-head them">Red</div>${traitsHtml(res.traits[1], frame.meters[1])}</div>
      <details class="combat-log"><summary>Combat log (${res.log.length})</summary><div class="log">${res.log.map((l) => `[${(l.t / 1000).toFixed(2)}] ${esc(l.text)}`).join('<br>') || 'Nothing happened.'}</div></details>`;
 }

@@ -235,6 +235,7 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
         break;
       }
       case 'heal': {
+        if (ev.regen) break;
         if (ev.amount < 1) break;
         const p = posOf(ev.tgt);
         if (!p) break;
