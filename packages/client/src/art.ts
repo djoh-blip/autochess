@@ -147,13 +147,13 @@ export const TEAM_COLOR = ['#5cc8ff', '#ff6464'] as const;
 export function tokenDefs(): string {
   let s = '<defs>';
   for (const [el, c] of Object.entries(EL_COLOR))
-    s += `<radialGradient id="g-${el}" cx="38%" cy="30%" r="78%"><stop offset="0" stop-color="${shade(c, 0.55)}"/><stop offset="0.5" stop-color="${c}"/><stop offset="1" stop-color="${shade(c, -0.55)}"/></radialGradient>`;
+    s += `<radialGradient id="g-${el}" cx="50%" cy="35%" r="70%"><stop offset="0" stop-color="${shade(c, 0.25)}"/><stop offset="1" stop-color="${shade(c, -0.3)}"/></radialGradient>`;
   s += `<linearGradient id="g-rim" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#f6dc93"/><stop offset="0.45" stop-color="#b8863a"/><stop offset="0.7" stop-color="#7a5320"/><stop offset="1" stop-color="#d9b25f"/></linearGradient>`;
   s += `<linearGradient id="g-stone" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9c9486"/><stop offset="0.6" stop-color="#6b6457"/><stop offset="1" stop-color="#3e3a33"/></linearGradient>`;
-  s += `<linearGradient id="tile-home" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#4a5753"/><stop offset="0.55" stop-color="#36423f"/><stop offset="1" stop-color="#252d2b"/></linearGradient>`;
-  s += `<linearGradient id="tile-home-b" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#455250"/><stop offset="0.55" stop-color="#323d3b"/><stop offset="1" stop-color="#222927"/></linearGradient>`;
-  s += `<linearGradient id="tile-away" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#5a4438"/><stop offset="0.55" stop-color="#433228"/><stop offset="1" stop-color="#2c211b"/></linearGradient>`;
-  s += `<linearGradient id="tile-away-b" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#544036"/><stop offset="0.55" stop-color="#3e2e25"/><stop offset="1" stop-color="#281e18"/></linearGradient>`;
+  s += `<linearGradient id="tile-home" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3c4a4a"/><stop offset="1" stop-color="#323e3e"/></linearGradient>`;
+  s += `<linearGradient id="tile-home-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#384545"/><stop offset="1" stop-color="#2e3939"/></linearGradient>`;
+  s += `<linearGradient id="tile-away" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a3a31"/><stop offset="1" stop-color="#3e3029"/></linearGradient>`;
+  s += `<linearGradient id="tile-away-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#45362e"/><stop offset="1" stop-color="#392c25"/></linearGradient>`;
   s += `<linearGradient id="ar-frame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a3826"/><stop offset="0.5" stop-color="#2c2117"/><stop offset="1" stop-color="#3a2b1d"/></linearGradient>`;
   s += `<radialGradient id="ar-ground" cx="50%" cy="50%" r="70%"><stop offset="0" stop-color="#2a231a"/><stop offset="1" stop-color="#15100b"/></radialGradient>`;
   s += `<radialGradient id="ar-vignette" cx="50%" cy="50%" r="72%"><stop offset="0.65" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.55"/></radialGradient>`;
@@ -201,37 +201,28 @@ export function tokenSvg(o: TokenOpts): string {
     s += `<path d="M${-w * 0.55},${-r * 0.35} Q0,${-r * 0.5} ${w * 0.5},${-r * 0.3}" stroke="#2b2620" stroke-width="1" fill="none" opacity="0.6"/>`;
     s += `<g transform="translate(0,${r * 0.15}) scale(${(r / 30).toFixed(3)})"><path d="M0,-11 V11 M0,-4 L-6,-9 M0,-4 L6,-9 M0,4 L-5,9 M0,4 L5,9" stroke="#f0b35a" stroke-width="5" stroke-linecap="round" filter="url(#glow)" opacity="0.7"/><path d="M0,-11 V11 M0,-4 L-6,-9 M0,-4 L6,-9 M0,4 L-5,9 M0,4 L5,9" stroke="#ffe2a8" stroke-width="2" stroke-linecap="round"/></g>`;
   } else if (o.element && o.cls) {
-    // Team aura, gilded rim, enamel face, emblem.
-    s += `<circle r="${r + 1.5}" fill="none" stroke="${ring}" stroke-width="${o.selected ? 5 : 3.5}" opacity="0.55" filter="url(#glow)"/>`;
-    s += `<circle r="${r + 1}" fill="none" stroke="${ring}" stroke-width="${o.selected ? 3 : 2}"/>`;
-    s += `<circle r="${r}" fill="url(#g-rim)" filter="url(#soft)"/>`;
-    s += `<circle r="${r - 3.6}" fill="url(#g-${o.element})" stroke="#3a2610" stroke-width="1.2"/>`;
-    s += `<circle r="${r - 5.4}" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1"/>`;
-    s += `<path d="M${-(r - 6)},${-r * 0.15} A${r - 6},${r - 6} 0 0 1 ${r - 6},${-r * 0.15}" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="2.5"/>`;
-    // Portrait of the unit, clipped to the enamel face.
-    const k = (r - 3.6) / 11.4;
-    s += `<g transform="scale(${k.toFixed(3)})"><g clip-path="url(#face-clip)">${portrait(o.element, o.cls)}</g><circle r="11.4" fill="url(#g-vig)"/></g>`;
-    // Class emblem badge (bottom-left).
-    const cr = r * 0.34;
-    s += `<g transform="translate(${(-r * 0.76).toFixed(1)},${(r * 0.72).toFixed(1)})"><circle r="${cr}" fill="${INK}" stroke="${GOLD}" stroke-width="1.2"/><g transform="scale(${((cr * 0.8) / 12).toFixed(3)})">${CLASS_GLYPH[o.cls]('#efe0bd', INK)}</g></g>`;
+    // Team ring, gold rim, element face with the unit's figure.
+    s += `<circle r="${r + 1.6}" fill="${INK}" stroke="${ring}" stroke-width="${o.selected ? 3.5 : 2.4}"/>`;
+    s += `<circle r="${r - 1.2}" fill="none" stroke="${GOLD}" stroke-width="1.6"/>`;
+    s += `<circle r="${r - 3}" fill="url(#g-${o.element})"/>`;
+    const k = (r - 3) / 11.4;
+    s += `<g transform="scale(${k.toFixed(3)})" clip-path="url(#face-clip)">${portrait(o.element, o.cls)}</g>`;
     // Element sigil badge (top-left).
-    const br = r * 0.36;
-    s += `<g transform="translate(${(-r * 0.74).toFixed(1)},${(-r * 0.74).toFixed(1)})"><circle r="${br}" fill="url(#g-${o.element})" stroke="${GOLD}" stroke-width="1.3"/><g transform="scale(${((br * 0.72) / 12).toFixed(3)})">${ELEMENT_SIGIL[o.element](INK, shade(EL_COLOR[o.element], 0.4))}</g></g>`;
+    const br = r * 0.32;
+    s += `<g transform="translate(${(-r * 0.74).toFixed(1)},${(-r * 0.74).toFixed(1)})"><circle r="${br}" fill="${EL_COLOR[o.element]}" stroke="${INK}" stroke-width="1.6"/><g transform="scale(${((br * 0.72) / 12).toFixed(3)})">${ELEMENT_SIGIL[o.element](INK, shade(EL_COLOR[o.element], 0.4))}</g></g>`;
     if (o.level) {
-      // Level on a small heraldic shield (bottom-right).
-      const sx = r * 0.74;
-      const sy = r * 0.7;
-      const k2 = (r * 0.4) / 10;
-      s += `<g transform="translate(${sx.toFixed(1)},${sy.toFixed(1)})"><path transform="scale(${k2.toFixed(3)})" d="M0,-11 C3.5,-9.5 6.5,-9.5 9.5,-10.5 L9.5,-1 C9.5,5.5 5,9 0,11 C-5,9 -9.5,5.5 -9.5,-1 L-9.5,-10.5 C-6.5,-9.5 -3.5,-9.5 0,-11 Z" fill="${INK}" stroke="${GOLD}" stroke-width="${(1.4 / k2).toFixed(2)}"/>`;
-      s += `<text y="${-r * 0.02}" dy="0.35em" text-anchor="middle" font-size="${r * 0.44}" font-weight="700" fill="#f6e3b0" class="lvl-num">${o.level}</text></g>`;
+      // Level in a small round badge (bottom-right).
+      const lr = r * 0.3;
+      s += `<g transform="translate(${(r * 0.74).toFixed(1)},${(r * 0.74).toFixed(1)})"><circle r="${lr}" fill="${INK}" stroke="${GOLD}" stroke-width="1.3"/>`;
+      s += `<text dy="0.36em" text-anchor="middle" font-size="${r * 0.4}" font-weight="700" fill="#f6e3b0" class="lvl-num">${o.level}</text></g>`;
     }
     if (o.champion)
-      s += `<g transform="translate(0,${-r - 5}) scale(${(r / 24).toFixed(2)})"><path d="M-10,5 L-11.5,-6 L-5,-1 L0,-10 L5,-1 L11.5,-6 L10,5 Z" fill="url(#g-rim)" stroke="#5a3c0c" stroke-width="1.2"/><rect x="-10" y="4" width="20" height="3" fill="#b8863a" stroke="#5a3c0c" stroke-width="1"/><circle cy="-3" r="1.8" fill="#e0405a"/><circle cx="-6" cy="0" r="1.2" fill="#4fa0ff"/><circle cx="6" cy="0" r="1.2" fill="#4fa0ff"/></g>`;
+      s += `<g transform="translate(0,${-r - 5}) scale(${(r / 24).toFixed(2)})"><path d="M-10,5 L-11.5,-6 L-5,-1 L0,-10 L5,-1 L11.5,-6 L10,5 Z" fill="${GOLD}" stroke="${INK}" stroke-width="1.4"/></g>`;
   }
   if (o.hp !== undefined) {
     const w = r * 1.7;
     const y = -r - (o.champion ? 18 : 10);
-    s += `<rect x="${-w / 2 - 1.5}" y="${y - 1.5}" width="${w + 3}" height="8" rx="2" fill="${INK}" stroke="#6b5330" stroke-width="1"/>`;
+    s += `<rect x="${-w / 2 - 1}" y="${y - 1}" width="${w + 2}" height="7" rx="2" fill="${INK}"/>`;
     s += `<rect x="${-w / 2}" y="${y}" width="${(w * Math.max(0, Math.min(1, o.hp))).toFixed(1)}" height="5" rx="1.5" fill="${o.team === 0 ? '#4fd27a' : '#ff5a5a'}"/>`;
     if (o.shield) s += `<rect x="${-w / 2}" y="${y}" width="${(w * Math.min(1, o.shield)).toFixed(1)}" height="2" fill="#e8f2ff" opacity="0.9"/>`;
   }
