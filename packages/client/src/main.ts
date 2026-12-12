@@ -56,6 +56,8 @@ import {
 import rosterJson from '../../../content/roster.json';
 import { EL_COLOR, classIcon, elementDot, tokenDefs, tokenSvg, type TokenOpts } from './art.ts';
 import { boardSvg, replayTokens, teamTokens, type BoardToken } from './board.ts';
+import { combatFx } from './fx.ts';
+import { traitInfo } from './traitInfo.ts';
 
 const cfg = DEFAULT_CONFIG;
 const app = document.getElementById('app')!;
@@ -106,7 +108,21 @@ function traitRow(x: TraitStatus, tierOverride?: number, extra = ''): string {
   const icon = isElement(x.name) ? elementDot(x.name, 14) : classIcon(x.name as UnitClass, 15);
   const pips = x.thresholds.map((th, i) => `<span class="pip ${i <= tier ? 'on' : x.points >= th ? 'reach' : ''}">${th}</span>`).join('');
   const color = isElement(x.name) ? EL_COLOR[x.name] : '#cfd6e6';
-  return `<div class="trait ${on ? 'on' : 'off'}" style="--tc:${color}" title="${esc(x.note ?? '')}">
+  const info = traitInfo(x.name, cfg);
+  const tierRows = info.tiers
+    .map((txt, i) => {
+      const active = info.cumulative ? i <= tier : i === tier;
+      return `<li class="${active ? 'active' : ''}"><b>${x.thresholds[i] ?? ''}</b><span>${esc(txt)}</span></li>`;
+    })
+    .join('');
+  const tip = `<div class="t-tip" role="tooltip">
+      <div class="tt-head">${icon}<b>${x.name}</b><span>${x.points} pt${x.points === 1 ? '' : 's'}${x.next !== null ? ` · next at ${x.next}` : ''}</span></div>
+      <div class="tt-counts">${esc(info.counts)}</div>
+      <ul>${tierRows}</ul>
+      ${info.note ? `<div class="tt-note">${esc(info.note)}</div>` : ''}
+      ${x.note ? `<div class="tt-note">${esc(x.note)}</div>` : ''}
+    </div>`;
+  return `<div class="trait ${on ? 'on' : 'off'}" style="--tc:${color}" tabindex="0">${tip}
     <span class="t-icon">${icon}</span>
     <span class="t-name">${x.name}</span>
     <span class="t-pts">${x.points}</span>
@@ -213,7 +229,7 @@ function stopReplay(): void {
 
 function startReplay(res: CombatResult, flip: boolean, meters: Replay['meters'], outcome: Replay['outcome']): void {
   stopReplay();
-  replay = { res, flip, t: 0, playing: true, speed: 2, last: performance.now(), raf: 0, lastMeters: -1e9, meters, outcome };
+  replay = { res, flip, t: 0, playing: true, speed: 1, last: performance.now(), raf: 0, lastMeters: -1e9, meters, outcome };
   const r = replay;
   const loop = (now: number) => {
     if (replay !== r) return;
@@ -238,8 +254,10 @@ function drawReplay(force = false): void {
   if (!r) return;
   const host = document.getElementById('board-host');
   if (!host) return;
-  const { tokens, frame } = replayTokens(r.res, r.t, r.flip);
-  host.innerHTML = boardSvg(tokens, { clickable: 'none', cls: 'live-fight' });
+  const st = replayTokens(r.res, r.t, r.flip);
+  const { frame } = st;
+  const layers = combatFx(r.res, r.t, r.flip, st);
+  host.innerHTML = boardSvg(st.tokens, { clickable: 'none', cls: 'live-fight', underlay: layers.under, overlay: layers.over });
   const clock = document.getElementById('rp-clock');
   if (clock) clock.textContent = `${(r.t / 1000).toFixed(1)}s / ${(r.res.durationMs / 1000).toFixed(1)}s`;
   const scrub = document.getElementById('rp-scrub') as HTMLInputElement | null;
@@ -247,7 +265,7 @@ function drawReplay(force = false): void {
   const play = document.getElementById('rp-play');
   if (play) play.textContent = r.playing ? '❚❚' : '▶';
   const m = document.getElementById('meters-host');
-  if (m && (force || Math.abs(r.t - r.lastMeters) > 250 || !r.playing)) {
+  if (m && (force || ((Math.abs(r.t - r.lastMeters) > 250 || !r.playing) && !m.matches(':hover')))) {
     m.innerHTML = r.meters(frame);
     r.lastMeters = r.t;
   }

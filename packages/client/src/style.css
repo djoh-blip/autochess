@@ -402,3 +402,36 @@ select, input { background: #0f0c09; border-color: #4a3c28; }
 .outcome { background: #120d09e6; }
 .logo h1 { font-family: var(--serif); }
 .trait.on { background: linear-gradient(90deg, color-mix(in srgb, var(--tc) 18%, #120e0a), #120e0a 70%); }
+
+/* ---------- combat effects */
+.fx-num { font-family: var(--serif); font-weight: 800; paint-order: stroke; stroke: #1a0f06; stroke-width: 3.5px; text-anchor: middle; }
+.fx-num.small { font-weight: 700; stroke-width: 2.5px; }
+.fx-num.heal { fill: #7dffa8; font-size: 13px; }
+.fx-cast { font-family: var(--serif); font-weight: 800; font-size: 13px; letter-spacing: 0.04em; paint-order: stroke; stroke: #1a0f06; stroke-width: 3.5px; }
+.fx-stack { font-size: 9px; font-weight: 800; }
+.fx-under, .fx-over { pointer-events: none; }
+
+/* ---------- trait tooltips */
+.trait { position: relative; cursor: help; }
+.trait:hover, .trait:focus { border-color: #a8864a; outline: none; }
+.t-tip {
+  display: none; position: absolute; z-index: 40; right: calc(100% + 12px); top: -6px; width: 320px;
+  background: linear-gradient(180deg, #2a2118, #17110c); border: 1px solid #a8864a; border-radius: 10px;
+  padding: 10px 12px; box-shadow: 0 14px 34px #000d; font-size: 12px; line-height: 1.4; cursor: default;
+  grid-column: auto; grid-row: auto;
+}
+.trait:hover > .t-tip, .trait:focus > .t-tip { display: block; animation: tip-in 0.12s ease-out; }
+@keyframes tip-in { from { opacity: 0; transform: translateX(6px); } }
+.t-tip::after { content: ''; position: absolute; right: -7px; top: 18px; width: 12px; height: 12px; background: #261e16; border-right: 1px solid #a8864a; border-top: 1px solid #a8864a; transform: rotate(45deg); }
+.tt-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
+.tt-head b { font-family: var(--serif); font-size: 15px; color: var(--tc); }
+.tt-head span { margin-left: auto; color: var(--muted); }
+.tt-counts { color: #d8cbb0; margin-bottom: 6px; }
+.t-tip ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.t-tip li { display: grid; grid-template-columns: 26px 1fr; gap: 6px; color: #8f836d; }
+.t-tip li b { text-align: center; background: #241d15; border-radius: 4px; color: #a3967f; height: 18px; line-height: 18px; }
+.t-tip li.active { color: #f3ead6; }
+.t-tip li.active b { background: var(--tc); color: #140e08; }
+.tt-note { margin-top: 6px; color: #c9a96a; font-style: italic; }
+.side.left .t-tip { right: auto; left: calc(100% + 12px); }
+.side.left .t-tip::after { right: auto; left: -7px; transform: rotate(-135deg); }
