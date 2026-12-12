@@ -11,6 +11,7 @@ import {
   pairingKey,
   placeholderUnit,
   rotate,
+  hexDistance,
   simulateCombat,
   validateRoster,
   type ChampionRolls,
@@ -241,5 +242,35 @@ describe('Fire units in matches and practice', () => {
     const units = CLASSES.map((c, i) => ({ key: pairingKey('Fire', c), level: 3, hex: at(2 * i, c === 'Tank' || c === 'Bruiser' || c === 'Assassin' ? 5 : 8) }));
     const res = runPractice({ roster, seed: 1, teams: [{ name: 'A', units }, { name: 'B', units }] });
     expect(res.log.some((l) => l.type === 'cast')).toBe(true);
+  });
+});
+
+describe('sticky targeting', () => {
+  const setup = (tankHp: number) =>
+    fight(
+      [fire('Slayer'), fire('Assassin'), dummy('Ice', 'Tank', { health: tankHp })],
+      [{ key: 'Fire/Slayer', level: 1, hex: at(4, 8) }],
+      [
+        { key: 'Ice/Tank', level: 1, hex: away(4, 4) }, // in the Slayer's range from the start
+        { key: 'Fire/Assassin', level: 1, hex: away(0, 0) },
+      ],
+    );
+
+  it('a Slayer keeps shooting its target when an Assassin jumps on it', () => {
+    const r = setup(100000);
+    const assassin = r.entities.find((e) => e.key === 'Fire/Assassin')!;
+    // The Assassin dives the Slayer (it ends up adjacent) ...
+    const f = frameAt(r, 3100);
+    expect(hexDistance(f.entities[0].hex, f.entities[assassin.id].hex)).toBe(1);
+    // ... but the Slayer never turns away from the Tank, so the Assassin takes no damage.
+    expect(assassin.hp).toBe(assassin.maxHp);
+    expect(r.entities.find((e) => e.key === 'Ice/Tank')!.hp).toBeLessThan(100000);
+  });
+
+  it('once its target dies, the Slayer picks a new one', () => {
+    const r = setup(300);
+    const assassin = r.entities.find((e) => e.key === 'Fire/Assassin')!;
+    expect(r.entities.find((e) => e.key === 'Ice/Tank')!.alive).toBe(false);
+    expect(assassin.hp).toBeLessThan(assassin.maxHp);
   });
 });

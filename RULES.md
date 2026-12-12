@@ -18,7 +18,9 @@ These are implementation choices where the draft was silent or ambiguous. All ar
 - **Who it walks toward**: the unit that taunted it, otherwise the nearest enemy. Ties go to class priority (Tank, Bruiser, Caster/Slayer, Assassin), then to its current target. Earth Statues count as enemies to walk to.
 - **Path**: the shortest walk over empty tiles to any tile from which that enemy is within range. Allies and enemies block tiles, so units go around them. If that enemy can't be reached, the unit walks toward whichever enemy it can reach. If nothing can be reached, it waits and tries again.
 - **Reservation**: a unit claims the hex it is stepping into the moment it starts the step, so two units never end up on the same hex.
-- **Retargeting**: the target is chosen again after every step, so units turn toward closer enemies as the fight shifts.
+- **Sticky targets**: once a unit starts attacking an enemy, it keeps attacking that enemy while it is alive and within range. A closer or higher-priority enemy walking up does not pull it away, so Assassins can dive the backline. Only a taunt can force a switch.
+- **Grace window**: if the target steps out of range, the unit follows it for up to `combat.retargetGraceMs` (1 s) without attacking anyone else. If the target is still out of reach after that, or it dies, the unit picks a new target with the normal priority (nearest first, then Tank > Bruiser > Caster/Slayer > Assassin).
+- **Walking**: a unit with no target in range walks toward the nearest enemy, re-checked after every step.
 - Rooted units can't step. Placeholder units and Earth Statues never move. Abilities that move units (teleports, knockbacks) still work and cancel a step in progress.
 
 ## Combat

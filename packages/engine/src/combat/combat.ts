@@ -258,6 +258,8 @@ interface Ent {
   linkedShield: Shield | null;
   /** Step in progress (the unit already occupies `to`). */
   move: { from: Hex; to: Hex; start: number; end: number } | null;
+  /** When the current target left attack range (NO_TIME while in range). */
+  targetLostAt: number;
   // trait state
   darkKilled: boolean;
   darkSurviveUsed: boolean;
@@ -555,6 +557,7 @@ class CombatSim {
       abilityHex: null,
       linkedShield: null,
       move: null,
+      targetLostAt: NO_TIME,
       darkKilled: false,
       darkSurviveUsed: false,
       metalProgress: 0,
@@ -845,6 +848,9 @@ class CombatSim {
   /** The enemy a unit walks toward: its taunter, else the nearest enemy (class priority, then current target, then id). */
   private moveTarget(e: Ent): Ent | null {
     if (this.t < e.tauntUntil && e.tauntBy >= 0 && this.ents[e.tauntBy].alive) return this.ents[e.tauntBy];
+    // During the grace window, follow the target that just stepped out of range.
+    const cur = e.targetId >= 0 ? this.ents[e.targetId] : null;
+    if (cur && cur.alive && e.targetLostAt !== NO_TIME && this.t - e.targetLostAt < this.cfg.combat.retargetGraceMs) return cur;
     const pr = this.cfg.traits.classTargetPriority;
     const prio = (o: Ent): number => (o.statue ? pr.Tank : pr[o.cls!]);
     const enemies = this.ents.filter((o) => o.alive && o.team !== e.team);
@@ -916,6 +922,18 @@ class CombatSim {
       const tb = this.ents[e.tauntBy];
       if (tb.alive && hexDistance(e.hex, tb.hex) <= e.range) return tb;
     }
+    // Sticky targeting: keep the current target while it is alive and in range. If it steps out of range,
+    // hold on to it (no attacks on anyone else) for a short grace window before picking a new target.
+    const cur = e.targetId >= 0 ? this.ents[e.targetId] : null;
+    if (cur && cur.alive && cur.team !== e.team) {
+      if (hexDistance(e.hex, cur.hex) <= e.range) {
+        e.targetLostAt = NO_TIME;
+        return cur;
+      }
+      if (e.targetLostAt === NO_TIME) e.targetLostAt = this.t;
+      if (this.t - e.targetLostAt < this.cfg.combat.retargetGraceMs) return null;
+    }
+    e.targetLostAt = NO_TIME;
     let eligible = this.ents.filter((o) => o.alive && o.team !== e.team && hexDistance(e.hex, o.hex) <= e.range);
     if (eligible.length === 0) return null;
     // Dark 2: Dark units prioritise marked enemies in range.
