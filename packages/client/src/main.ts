@@ -340,6 +340,19 @@ const ui = {
   showLog: false,
 };
 
+// Transient feedback that survives full re-renders: screen fade-in, round banner,
+// gold change pulse and the "just bought" glow on a bench slot.
+const feel = { screen: '', round: 0, gold: -1, flashUid: '', flashUntil: 0, shop: '', offersRef: null as unknown };
+
+function showRoundBanner(title: string, sub: string, pvp: boolean): void {
+  document.querySelector('.round-banner')?.remove();
+  const el = document.createElement('div');
+  el.className = `round-banner ${pvp ? 'pvp' : 'neutral'}`;
+  el.innerHTML = `<div class="rb-inner"><div class="rb-orn"></div><div class="rb-title">${title}</div><div class="rb-sub">${sub}</div><div class="rb-orn"></div></div>`;
+  el.addEventListener('animationend', (e) => e.target === el && el.remove());
+  document.body.appendChild(el);
+}
+
 let toastTimer = 0;
 function render(): void {
   dragHandlers = null;
@@ -349,6 +362,10 @@ function render(): void {
   if (ui.screen === 'setup') renderSetup();
   else if (ui.screen === 'match') renderMatch();
   else renderPractice();
+  if (feel.screen !== ui.screen) {
+    feel.screen = ui.screen;
+    (app.firstElementChild as HTMLElement | null)?.classList.add('screen-in');
+  }
   const err = ui.screen === 'practice' ? practice.error : ui.error;
   if (err) {
     window.clearTimeout(toastTimer);
@@ -420,6 +437,8 @@ function renderSetup(): void {
     ui.match = createMatch({ seed: ui.seed, roster, seats });
     ui.note = note;
     ui.screen = 'match';
+    feel.round = 0;
+    feel.gold = -1;
     ui.fight = null;
     ui.selected = null;
     ui.inspect = null;
@@ -576,7 +595,7 @@ function renderMatch(): void {
       const u = me.units.find((x) => x.bench === i);
       if (!u) return `<div class="slot" data-bench="${i}"></div>`;
       const { element, cls } = parsePairingKey(u.key);
-      return `<div class="slot filled ${u.uid === ui.selected ? 'sel' : ''}" data-bench="${i}" data-drag="u:${u.uid}" title="${unitName(u.key)} · Lv ${u.level}">${miniToken({ team: 0, element, cls, level: u.level, selected: u.uid === ui.selected }, 54)}</div>`;
+      return `<div class="slot filled ${u.uid === ui.selected ? 'sel' : ''} ${u.uid === feel.flashUid && Date.now() < feel.flashUntil ? 'pop' : ''}" data-bench="${i}" data-drag="u:${u.uid}" title="${unitName(u.key)} · Lv ${u.level}">${miniToken({ team: 0, element, cls, level: u.level, selected: u.uid === ui.selected }, 54)}</div>`;
     }).join('');
     const sel = ui.selected ? me.units.find((u) => u.uid === ui.selected) : null;
     const statueTray = Array.from({ length: statues }, (_, i) => {
@@ -636,6 +655,21 @@ function renderMatch(): void {
     </div>`;
   wireMatch();
   if (fighting) wireReplayControls();
+  // Round-change banner, once per new round while planning.
+  if (!fighting && !done && m.round !== feel.round) {
+    const first = feel.round === 0;
+    feel.round = m.round;
+    const neutral = m.round <= m.config.rounds.neutralRounds;
+    showRoundBanner(`Round ${m.round}`, `Stage ${stageOf(m.round, m.config)} · ${neutral ? 'Neutral' : 'PvP'}${first ? ' · prepare your army' : ''}`, !neutral);
+  }
+  // Gold counter pulse when the amount changes.
+  if (feel.gold >= 0 && me.gold !== feel.gold) app.querySelector('.hud-stat.gold')?.classList.add(me.gold > feel.gold ? 'gain' : 'spend');
+  feel.gold = me.gold;
+  // Deal-in animation only when the shop's offers actually change.
+  const shopSig = me.offers.map((o) => o.element).join(',');
+  if (!fighting && (me.offers !== feel.offersRef || shopSig !== feel.shop)) app.querySelector('.offers')?.classList.add('deal');
+  feel.shop = shopSig;
+  feel.offersRef = me.offers;
 }
 
 function fightSummaryHtml(rec: FightRecord): string {
@@ -746,7 +780,14 @@ function wireMatch(): void {
     (b) =>
       (b.onclick = () => {
         const [i, c] = b.dataset.buy!.split(':');
-        act(buyFromShop(m, 0, Number(i), c as UnitClass));
+        const before = new Map(me.units.map((u) => [u.uid, u.level]));
+        const r = buyFromShop(m, 0, Number(i), c as UnitClass);
+        const got = me.units.find((u) => before.get(u.uid) !== u.level);
+        if (r.ok && got) {
+          feel.flashUid = got.uid;
+          feel.flashUntil = Date.now() + 700;
+        }
+        act(r);
       }),
   );
   app.querySelectorAll<HTMLElement>('[data-inspect]').forEach(
