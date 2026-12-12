@@ -469,13 +469,13 @@ function hudHtml(m: MatchState, me: PlayerState): string {
   const hpFrac = Math.max(0, me.hp / m.config.player.startHp);
   return `<header class="hud">
     <div class="hud-round"><div class="big">Round ${m.round}</div><div class="small">Stage ${stageOf(m.round, m.config)} · ${neutral ? 'Neutral' : 'PvP'}</div></div>
-    <div class="hud-stat hp" title="Health">${HEART}<div><b>${me.hp}</b><div class="bar"><i style="width:${hpFrac * 100}%"></i></div></div></div>
-    <div class="hud-stat gold" title="Gold">${COIN}<div><b>${me.gold}</b><div class="small">+${projectedInterest(m, me)} interest</div></div></div>
+    <div class="hud-stat hp" title="Health">${HEART}<div><div class="lbl">Health</div><b>${me.hp}</b><div class="bar"><i style="width:${hpFrac * 100}%"></i></div></div></div>
+    <div class="hud-stat gold" title="Gold">${COIN}<div><div class="lbl">Gold</div><b>${me.gold}</b> <span class="small">+${projectedInterest(m, me)} interest</span></div></div>
     <div class="hud-stat lvl" title="Player Level">
       <div class="lvl-badge">${me.level}</div>
-      <div><div class="small">Level · XP ${me.xp}${next !== null ? ` / ${next}` : ' (max)'}</div><div class="bar xp"><i style="width:${xpFrac * 100}%"></i></div></div>
+      <div><div class="lbl">Level</div><div class="small">XP ${me.xp}${next !== null ? ` / ${next}` : ' (max)'}</div><div class="bar xp"><i style="width:${xpFrac * 100}%"></i></div></div>
     </div>
-    <div class="hud-stat units" title="Fielded units / allowed"><div class="small">Units</div><b>${fielded(me).length}<span class="muted"> / ${me.level}</span></b></div>
+    <div class="hud-stat units" title="Fielded units / allowed"><div><div class="lbl">On board</div><b>${fielded(me).length}<span class="muted"> / ${me.level}</span></b></div></div>
     <div class="hud-spacer"></div>
     <button id="quit" class="btn ghost">Quit</button>
   </header>`;
@@ -491,7 +491,7 @@ function playersHtml(m: MatchState): string {
       return `<div class="pcard ${p.idx === 0 ? 'me' : ''} ${p.alive ? '' : 'out'} ${ui.inspect === p.idx ? 'insp' : ''}" ${p.alive && p.idx !== 0 ? `data-inspect="${p.idx}"` : ''} title="${p.idx !== 0 && p.alive ? 'Click to view their board' : ''}">
         <div class="pc-top"><span class="pc-name">${p.idx === 0 ? 'You' : esc(p.name)}</span><span class="pc-lvl">Lv ${p.level}</span></div>
         <div class="bar hp"><i style="width:${Math.max(0, (p.hp / m.config.player.startHp) * 100)}%"></i><span>${p.alive ? p.hp : `#${p.placement}`}</span></div>
-        <div class="pc-tags">${maybe ? `<span class="tag-opp">⚔ possible opponent${sl!.ghost ? ' (copy)' : ''}</span>` : ''}${build ? `<span class="muted">${esc(build)} · luck ${p.luck}</span>` : ''}</div>
+        <div class="pc-tags">${maybe ? `<span class="tag-opp">⚔ possible opponent${sl!.ghost ? ' (copy)' : ''}</span>` : ''}${build ? `<span class="pc-build" title="${esc(build)} · luck ${p.luck}">${esc(build.replace(/^\[Placeholder\]\s*/, ''))}</span>` : ''}</div>
       </div>`;
     })
     .join('');
@@ -623,7 +623,7 @@ function renderMatch(): void {
         })
         .join('')
     : '<div class="empty">No Champion fielded</div>';
-  const champRolls = `<div class="rolls">${ELEMENTS.map((e) => `<span title="${e} Champion class">${elementDot(e, 10)}${classIcon(m.champions[e], 12)}</span>`).join('')}</div>`;
+  const champRolls = `<div class="champ-grid">${ELEMENTS.map((e) => `<span title="${e} Champion: ${m.champions[e]}">${elementDot(e, 13)}${classIcon(m.champions[e], 14)}</span>`).join('')}</div>`;
   const mine = lastLog?.fights.find((f) => f.player === 0);
 
   app.innerHTML = `
@@ -647,7 +647,7 @@ function renderMatch(): void {
         </section>
         <aside class="side right">
           <div class="panel"><h3>${fighting ? 'Combat meters' : `Traits${inspectP ? ` · ${esc(inspectP.name)}` : ''}`}</h3><div id="meters-host" class="traits">${fighting ? '' : traitsHtml(traits)}</div></div>
-          <div class="panel"><h3>Champion</h3>${champHtml}<div class="small muted" style="margin-top:6px">Champion class per element</div>${champRolls}</div>
+          <div class="panel"><h3>Champion</h3>${champHtml}<div class="champ-sub">Champion class per element</div>${champRolls}</div>
           <div class="panel"><h3>Element pools</h3>${poolsHtml(m)}</div>
         </aside>
       </main>

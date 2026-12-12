@@ -150,8 +150,14 @@ export function tokenDefs(): string {
     s += `<radialGradient id="g-${el}" cx="38%" cy="30%" r="78%"><stop offset="0" stop-color="${shade(c, 0.55)}"/><stop offset="0.5" stop-color="${c}"/><stop offset="1" stop-color="${shade(c, -0.55)}"/></radialGradient>`;
   s += `<linearGradient id="g-rim" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#f6dc93"/><stop offset="0.45" stop-color="#b8863a"/><stop offset="0.7" stop-color="#7a5320"/><stop offset="1" stop-color="#d9b25f"/></linearGradient>`;
   s += `<linearGradient id="g-stone" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9c9486"/><stop offset="0.6" stop-color="#6b6457"/><stop offset="1" stop-color="#3e3a33"/></linearGradient>`;
-  s += `<linearGradient id="tile-home" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#34424a"/><stop offset="1" stop-color="#222c33"/></linearGradient>`;
-  s += `<linearGradient id="tile-away" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#43312e"/><stop offset="1" stop-color="#2b1f1d"/></linearGradient>`;
+  s += `<linearGradient id="tile-home" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#4a5753"/><stop offset="0.55" stop-color="#36423f"/><stop offset="1" stop-color="#252d2b"/></linearGradient>`;
+  s += `<linearGradient id="tile-home-b" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#455250"/><stop offset="0.55" stop-color="#323d3b"/><stop offset="1" stop-color="#222927"/></linearGradient>`;
+  s += `<linearGradient id="tile-away" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#5a4438"/><stop offset="0.55" stop-color="#433228"/><stop offset="1" stop-color="#2c211b"/></linearGradient>`;
+  s += `<linearGradient id="tile-away-b" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#544036"/><stop offset="0.55" stop-color="#3e2e25"/><stop offset="1" stop-color="#281e18"/></linearGradient>`;
+  s += `<linearGradient id="ar-frame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a3826"/><stop offset="0.5" stop-color="#2c2117"/><stop offset="1" stop-color="#3a2b1d"/></linearGradient>`;
+  s += `<radialGradient id="ar-ground" cx="50%" cy="50%" r="70%"><stop offset="0" stop-color="#2a231a"/><stop offset="1" stop-color="#15100b"/></radialGradient>`;
+  s += `<radialGradient id="ar-vignette" cx="50%" cy="50%" r="72%"><stop offset="0.65" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.55"/></radialGradient>`;
+  s += `<radialGradient id="ar-fireglow"><stop offset="0" stop-color="#ffb347" stop-opacity="0.45"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></radialGradient>`;
   s += `<linearGradient id="g-wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2216"/><stop offset="1" stop-color="#170f09"/></linearGradient>`;
   s += `<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#000" flood-opacity="0.6"/></filter>`;
   s += `<clipPath id="face-clip"><circle r="11.4"/></clipPath>`;

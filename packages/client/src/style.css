@@ -576,3 +576,102 @@ button:focus:not(:focus-visible) { outline: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 .board-title { position: static; padding: 2px 12px 8px; justify-content: center; font-size: 15px; }
+
+/* ======================================================================
+   Fantasy arena and cleaner layout.
+   ====================================================================== */
+/* arena */
+.tile { stroke: #120c08; stroke-width: 2.2; }
+.tile.front.home { stroke: #1d3540; }
+.tile.front.away { stroke: #3e1c16; }
+.tile.away.dim { opacity: 0.62; }
+.tile-bevel { fill: none; stroke: #ffffff; stroke-opacity: 0.07; stroke-width: 1; pointer-events: none; }
+.tile-crack { fill: none; stroke: #0d0906; stroke-opacity: 0.7; stroke-width: 0.9; pointer-events: none; }
+.tile-moss { fill: #4f6a35; opacity: 0.28; pointer-events: none; }
+.tile.live:hover { fill: #50656a; stroke: #e3c27a; stroke-width: 2.2; }
+.placing .tile.live:hover, .tile.drop-hover { fill: #4e6b73 !important; stroke: var(--gold) !important; stroke-width: 2.6; }
+body.dragging .tile.live.home, .placing .tile.live.home { stroke: #6f9db0; }
+.midline { stroke: #e3b860; stroke-opacity: 0.85; stroke-width: 1.4; stroke-dasharray: none; }
+.rune-glow { stroke: #ffb347; stroke-width: 7; stroke-opacity: 0.18; animation: rune-breathe 3.2s ease-in-out infinite; }
+@keyframes rune-breathe { 50% { stroke-opacity: 0.32; } }
+.rune, .brazier, .ribbon, .ar-corner { pointer-events: none; }
+.brazier .flame { transform-box: fill-box; transform-origin: 50% 100%; animation: flicker 0.9s ease-in-out infinite alternate; }
+@keyframes flicker { 0% { transform: scale(1, 1); } 40% { transform: scale(0.92, 1.08) skewX(3deg); } 100% { transform: scale(1.05, 0.94) skewX(-3deg); } }
+.live-fight .brazier .flame, .live-fight .rune-glow { animation: none; }
+.ribbon .rb-body { fill: #2a1f15; stroke: #a8864a; stroke-width: 1; }
+.ribbon .rb-tail { fill: #1a130c; stroke: #6b5330; stroke-width: 1; }
+.ribbon .half-label { font-size: 10px; letter-spacing: 0.32em; opacity: 1; }
+.ribbon .half-label.away { fill: #f0ad96; }
+.ribbon .half-label.home { fill: #a9d8e6; }
+.board-frame { background: radial-gradient(ellipse at 50% 40%, #2a2016 0%, #140f0a 75%); padding: 10px 12px 14px; }
+svg.board { max-width: 760px; max-height: calc(100vh - 470px); min-height: 400px; filter: drop-shadow(0 12px 22px #000c); }
+
+/* spacing and balance */
+#app { max-width: 1680px; padding: 14px 20px 28px; }
+.arena { grid-template-columns: 250px minmax(560px, 1fr) 280px; gap: 16px; }
+.side { gap: 14px; }
+.center { gap: 12px; }
+.panel { padding: 14px; border-radius: 14px; }
+.panel h3 { margin-bottom: 10px; }
+.banner.slim { font-size: 12px; padding: 4px 12px; margin-bottom: 12px; background: #2a2114; border-color: #5a4526; color: #cdb98d; }
+
+/* HUD: labelled stat pills */
+.hud { gap: 14px; padding: 10px 14px; }
+.hud-round { padding-right: 10px; margin-right: 2px; border-right: 1px solid #5a452966; }
+.hud-stat { background: #0f0b0880; border: 1px solid #3e3222; border-radius: 12px; padding: 6px 12px; min-width: 0; gap: 10px; }
+.hud-stat .lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); line-height: 1.1; }
+.hud-stat b { font-size: 20px; line-height: 1.1; }
+.hud-stat .small { font-size: 11px; }
+.hud-stat.units { flex-direction: row; align-items: center; }
+.hud-stat.hp .bar, .hud-stat.lvl .bar { width: 120px; height: 6px; margin-top: 3px; }
+
+/* players: one tidy line each */
+.players { gap: 5px; }
+.pcard { padding: 7px 10px; border-radius: 10px; }
+.pc-top { margin-bottom: 5px; align-items: baseline; }
+.pcard .bar.hp { height: 10px; }
+.pcard .bar.hp > span { top: -3px; font-size: 10px; }
+.pc-tags { flex-direction: row; gap: 6px; align-items: center; margin-top: 4px; min-width: 0; }
+.pc-build { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tag-opp { font-size: 11px; white-space: nowrap; }
+
+/* champion grid */
+.champ-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px; }
+.champ-grid span { display: flex; align-items: center; justify-content: center; gap: 3px; padding: 3px 0; border-radius: 6px; background: #120e0a; border: 1px solid #2a2218; color: #e6d3a8; }
+.champ-sub { font-size: 11px; color: var(--muted); margin-top: 10px; letter-spacing: 0.04em; }
+
+/* pools: compact two-column */
+.pools { grid-template-columns: 1fr 1fr; column-gap: 12px; row-gap: 5px; }
+.pool { grid-template-columns: 12px 1fr 24px; gap: 5px; }
+.pool span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool .bar { grid-column: 1 / 4; grid-row: 2; height: 3px; margin-top: -2px; }
+.pool b { grid-column: 3; grid-row: 1; text-align: right; }
+.pool b { font-size: 11px; color: #d8cbb0; }
+
+/* traits: a bit more air */
+.trait { padding: 6px 9px; }
+.t-pips { margin-top: 2px; }
+
+/* bench + shop */
+.bench-wrap { padding: 10px 14px 12px; }
+.bench-head { margin-bottom: 10px; }
+.shop { padding: 12px; gap: 12px; }
+
+@media (max-width: 1350px) {
+  .arena { grid-template-columns: 220px minmax(520px, 1fr) 250px; gap: 12px; }
+  .pools { grid-template-columns: 1fr; }
+}
+@media (max-width: 1200px) {
+  svg.board { max-height: none; }
+  .pools { grid-template-columns: 1fr 1fr; }
+}
+svg.board { max-height: calc(100vh - 510px); }
+.board-title { padding: 0 12px 6px; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: #c9a96a; }
+.board-frame { padding: 8px 12px 10px; }
+.hud-stat .bar { background: #1a140e; box-shadow: inset 0 0 0 1px #3e3222; }
+.bench-wrap { padding: 8px 14px 10px; }
+.bench-head { margin-bottom: 6px; }
+@media (max-width: 1200px) {
+  .arena { grid-template-columns: 1fr; }
+  svg.board { max-height: none; min-height: 0; }
+}
