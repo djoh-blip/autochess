@@ -4,6 +4,7 @@
  * later without touching game logic.
  */
 import type { Element, UnitClass } from '@autochess/engine';
+import { portrait } from './portraits.ts';
 
 export const EL_COLOR: Record<Element, string> = {
   Fire: '#ef5a3c',
@@ -153,6 +154,8 @@ export function tokenDefs(): string {
   s += `<linearGradient id="tile-away" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#43312e"/><stop offset="1" stop-color="#2b1f1d"/></linearGradient>`;
   s += `<linearGradient id="g-wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2216"/><stop offset="1" stop-color="#170f09"/></linearGradient>`;
   s += `<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#000" flood-opacity="0.6"/></filter>`;
+  s += `<clipPath id="face-clip"><circle r="11.4"/></clipPath>`;
+  s += `<radialGradient id="g-vig" cx="50%" cy="45%" r="55%"><stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/></radialGradient>`;
   s += `<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>`;
   return s + '</defs>';
 }
@@ -199,11 +202,15 @@ export function tokenSvg(o: TokenOpts): string {
     s += `<circle r="${r - 3.6}" fill="url(#g-${o.element})" stroke="#3a2610" stroke-width="1.2"/>`;
     s += `<circle r="${r - 5.4}" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1"/>`;
     s += `<path d="M${-(r - 6)},${-r * 0.15} A${r - 6},${r - 6} 0 0 1 ${r - 6},${-r * 0.15}" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="2.5"/>`;
-    const k = ((r - 4) * 0.98) / 12;
-    s += `<g transform="scale(${k.toFixed(3)})">${CLASS_GLYPH[o.cls](INK, shade(EL_COLOR[o.element], 0.25))}</g>`;
+    // Portrait of the unit, clipped to the enamel face.
+    const k = (r - 3.6) / 11.4;
+    s += `<g transform="scale(${k.toFixed(3)})"><g clip-path="url(#face-clip)">${portrait(o.element, o.cls)}</g><circle r="11.4" fill="url(#g-vig)"/></g>`;
+    // Class emblem badge (bottom-left).
+    const cr = r * 0.34;
+    s += `<g transform="translate(${(-r * 0.76).toFixed(1)},${(r * 0.72).toFixed(1)})"><circle r="${cr}" fill="${INK}" stroke="${GOLD}" stroke-width="1.2"/><g transform="scale(${((cr * 0.8) / 12).toFixed(3)})">${CLASS_GLYPH[o.cls]('#efe0bd', INK)}</g></g>`;
     // Element sigil badge (top-left).
     const br = r * 0.36;
-    s += `<g transform="translate(${(-r * 0.74).toFixed(1)},${(-r * 0.74).toFixed(1)})"><circle r="${br}" fill="${INK}" stroke="${GOLD}" stroke-width="1.3"/><g transform="scale(${((br * 0.78) / 12).toFixed(3)})">${ELEMENT_SIGIL[o.element](EL_COLOR[o.element], INK)}</g></g>`;
+    s += `<g transform="translate(${(-r * 0.74).toFixed(1)},${(-r * 0.74).toFixed(1)})"><circle r="${br}" fill="url(#g-${o.element})" stroke="${GOLD}" stroke-width="1.3"/><g transform="scale(${((br * 0.72) / 12).toFixed(3)})">${ELEMENT_SIGIL[o.element](INK, shade(EL_COLOR[o.element], 0.4))}</g></g>`;
     if (o.level) {
       // Level on a small heraldic shield (bottom-right).
       const sx = r * 0.74;
