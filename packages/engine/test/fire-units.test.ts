@@ -58,16 +58,14 @@ const lost = (r: CombatResult, t: number, id: number) => {
 };
 
 describe('Roster content', () => {
-  it('has all 5 classes for Fire, Electric, Wind and Ice and fills the other 40 pairings with placeholders', () => {
+  it('has all 60 units (5 classes for each of the 12 elements) and no placeholders', () => {
     expect(validateRoster(content, withIgnite)).toEqual([]);
-    for (const el of ['Fire', 'Electric', 'Wind', 'Ice'] as const)
+    for (const el of ELEMENTS)
       expect(content.units.filter((u) => u.element === el).map((u) => u.cls).sort()).toEqual([...CLASSES].sort());
-    expect(content.units.length).toBe(20);
+    expect(content.units.length).toBe(60);
     const full = completeRoster(content);
     expect(full.units.length).toBe(60);
-    expect(validateRoster(full, withIgnite)).toEqual([]);
-    expect(full.units.find((u) => u.element === 'Ice' && u.cls === 'Tank')!.placeholder).toBeUndefined();
-    expect(full.units.find((u) => u.element === 'Water' && u.cls === 'Tank')!.placeholder).toBe(true);
+    expect(full.units.every((u) => !u.placeholder)).toBe(true);
   });
 });
 
