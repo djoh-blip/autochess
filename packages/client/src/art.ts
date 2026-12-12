@@ -197,8 +197,9 @@ export interface TokenOpts {
 export function tokenSvg(o: TokenOpts): string {
   const ring = o.selected ? '#ffd54a' : TEAM_COLOR[o.team];
   const attrs = o.drag ? ` data-drag="${o.drag}" class="token draggable"` : ' class="token"';
+  const unitAttr = o.element && o.cls && !o.statue ? ` data-unit="${o.element}/${o.cls}|${o.level ?? 1}"` : '';
   const r = o.r;
-  let s = `<g${attrs} transform="translate(${o.x.toFixed(1)},${o.y.toFixed(1)})"${o.faded ? ' opacity="0.35"' : ''}>`;
+  let s = `<g${attrs}${unitAttr} transform="translate(${o.x.toFixed(1)},${o.y.toFixed(1)})"${o.faded ? ' opacity="0.35"' : ''}>`;
   if (o.title) s += `<title>${o.title}</title>`;
   s += `<ellipse cx="0" cy="${r * 0.88}" rx="${r * 0.9}" ry="${r * 0.3}" fill="#000" opacity="0.45"/>`;
   if (o.statue) {

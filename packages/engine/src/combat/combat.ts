@@ -73,8 +73,8 @@ export type FxEvent =
   | { t: number; kind: 'castStart'; src: number; tgt: number; ms: number }
   | { t: number; kind: 'cast'; src: number; tgt: number; label: string; twice: boolean }
   | { t: number; kind: 'hit'; src: number; tgt: number; amount: number; absorbed: number; dmg: DamageType; tag: 'basic' | 'ability' | 'ignite' | 'other'; crit?: boolean }
-  | { t: number; kind: 'heal'; tgt: number; amount: number }
-  | { t: number; kind: 'shield'; tgt: number; amount: number; ms: number }
+  | { t: number; kind: 'heal'; src: number; tgt: number; amount: number; regen?: boolean }
+  | { t: number; kind: 'shield'; src: number; tgt: number; amount: number; ms: number }
   | { t: number; kind: 'status'; tgt: number; status: 'stun' | 'root' | 'taunt' | 'chill' | 'healCut' | 'polymorph' | 'silence' | 'poison' | 'bleed'; ms: number }
   | { t: number; kind: 'ignite'; tgt: number; stacks: number }
   | { t: number; kind: 'dash'; src: number; from: Hex; to: Hex }
@@ -2016,7 +2016,7 @@ class CombatSim {
     if (!o.regen && !o.lifesteal && src !== tgt) this.lightCharge(tgt);
     tgt.hp += eff;
     src.healingDone += eff;
-    if (!o.regen) this.fx({ kind: 'heal', tgt: tgt.id, amount: eff });
+    this.fx({ kind: 'heal', src: src.id, tgt: tgt.id, amount: eff, ...(o.regen ? { regen: true } : {}) });
     this.lightTrigger(tgt);
     return eff;
   }
@@ -2041,7 +2041,7 @@ class CombatSim {
       sh = { amount: amt, expiresAt, pairId };
       tgt.shields.push(sh);
     }
-    this.fx({ kind: 'shield', tgt: tgt.id, amount: amt, ms: Number.isFinite(durationMs) ? durationMs : 0 });
+    this.fx({ kind: 'shield', src: src.id, tgt: tgt.id, amount: amt, ms: Number.isFinite(durationMs) ? durationMs : 0 });
     if (src !== tgt) this.lightCharge(tgt);
     this.lightTrigger(tgt);
     return sh;
