@@ -50,6 +50,35 @@ How the Fire unit descriptions were read where the wording left room:
 - **Assassin**: "lowest current Health" means the lowest absolute Health, anywhere on the board; Earth Statues are ignored. "Open hex nearest to the enemy" is the empty tile closest to that enemy (ties: closest to the Assassin). The 5 strikes land at 0, 0.25, 0.5, 0.75 and 1.0 s after the cast; the Assassin doesn't basic attack during them, a stun pauses them, and they stop if the target dies. Its 5 s cooldown starts at the cast.
 - **Bruiser**: splash hits every enemy adjacent to the main target (statues included). Each enemy hit takes the bonus magic damage and one Ignite stack.
 - **Caster**: Wild Fire can be centred on any hex within 4 of the Caster; it picks the one whose 1-hex area covers the most enemy units (ties: closer to the Caster). The zone keeps burning if the Caster dies. The 25% healing reduction applies to heals, Lifesteal and regeneration, not shields.
-- **Slayer**: the +35% Attack Speed applies from the next attack. The 3 s cooldown starts when Infused ends, so it casts at 4, 12, 20 and 28 s.
+- **Slayer**: Infused gives (33 + 2 × Unit Level)% Attack Speed (35% at level 1, 37% at level 2), from the next attack. The 3 s cooldown starts when Infused ends, so it casts at 4, 12, 20 and 28 s.
 - **Tank**: the shield % uses current Armor and Magic Resist (including trait bonuses). Any damage taken while the shield is up can trigger a wave, including Ignite ticks and true damage, but not a hit that kills the Tank. The 8 s cooldown starts when the shield breaks or expires.
-- Units not in the roster file are filled in with do-nothing placeholders (`completeRoster`).
+
+## Electric, Wind and Ice units (content/roster.json)
+These kits are scripted in the engine (`ability.kit`); their numbers live in `ability.params`. Shared readings:
+- **Thunder** is the Electric trait strike. It needs Electric 2 (two Electric points), so a single level 1 Electric unit never gets its "after Thunder" upgrades. Thunder resolves before any cast due on the same tick.
+- **Chill** is the Ice trait's Chill (slower attacks, less physical damage dealt). Where a unit says "Chill for N seconds" it uses that duration; the Ice Assassin's 3 s / 4 s follows the Ice tier. Reapplying keeps the longer remaining time. At Ice 5, ability damage from Ice units also applies Chill.
+- Abilities that need an enemy near them (Electric Bruiser, Electric Tank, Ice Tank, Wind Bruiser, Ice Bruiser) wait with a ready cooldown until one is in reach, rather than casting at nothing. The Wind Tank always casts, so its rotation also advances on a damage cast that hits nobody.
+- Dashing Assassins switch their attack target to the enemy they dove onto. "Enemy" picks for dashes and ricochets ignore Earth Statues; area damage still hits them.
+- Ability names on the units (e.g. "Lightning Dash") are placeholders, since the file doesn't name them.
+
+Electric:
+- **Assassin**: dashes through the nearest enemy within 4 and lands on the open hex next to it that is farthest from where the dash started (it must be farther than the target, i.e. on its far side). If none is open, it deals the damage from where it stands. The second dash after Thunder picks the lowest current Health enemy within 3 of the landing hex (not the first target) and lands the same way.
+- **Bruiser**: zaps every enemy within 1 (2 after Thunder). When Thunder strikes it zaps at once with radius 2, unless stunned. If its regular zap was due on that tick, that zap is replaced and the next cooldown starts; otherwise its cooldown keeps running.
+- **Caster**: Minor Thunder targets like Wild Fire (best hex within 4, 1-hex area). Shred is −15 Magic Resist (and −15 Armor after Thunder) for 4 s; recasting refreshes it instead of stacking, and a stat can't go below 0. The Max Health part uses the target's Max Health.
+- **Slayer**: the ricochet goes to the nearest other enemy within 2 of the main target. After Thunder, every second basic attack (counted from Thunder) bounces once more to the nearest enemy within 2 of the second target that hasn't been hit by this attack. Every enemy hit gets the Slayer trait bonus once.
+- **Tank**: the shield is 75% of the damage this cast actually dealt (after Armor/MR and Damage Reduction, including damage into shields), capped at 20% Max Health. "Keep the larger shield": when a new Tank shield arrives while the old one is still up, the bigger of the two stays and the other is dropped. "While shielded" means any shield on the Tank.
+
+Wind:
+- **Assassin**: "behind" is the hex one step past the farthest enemy on the straight line from the Assassin. Fallback: the open hex next to the target farthest from the Assassin's start. The push moves the target up to 2 hexes away from the Assassin's new position.
+- **Bruiser**: Hit stacks come from basic attacks only; the 15% Armor ignore applies to basic attacks only, not to the cast. The cast waits until an enemy is within 1.
+- **Caster**: the storm ticks at 0, 1, 2 and 3 s after it starts (4 ticks over 4 s). A recast while it is active pushes the end to 4 s from the recast and keeps the same tick times; later ticks use the new stack count. The storm keeps going if the Caster dies. Slowed enemies take 1.25 × as long per hex (20% less speed).
+- **Slayer**: casts on cooldown whenever an enemy exists. It retreats only if the nearest enemy unit is within 2; each step goes to the open neighbour that is farthest from that enemy, must increase the distance, and must keep its current target in attack range. The second step happens 0.15 s after the first. The enhanced attack adds the bonus to the next basic attack's damage (one hit).
+
+Ice:
+- **Assassin**: picks among enemies within 4 that have an open neighbouring hex (or are already next to it), Chilled ones first, then lowest current Health. It blinks to the open neighbouring hex nearest to itself (no blink if it is already adjacent).
+- **Bruiser**: starts its 0.75 s wind-up only when an enemy is within 2. At the end it hits whichever enemy is nearest within 2 at that moment; if none is, the strike does nothing and the cooldown still starts. A stun pauses the wind-up.
+- **Caster**: targets the ally (not itself) with the lowest Health % within 4 who is next to an enemy. The 1 s freeze heal lands in 10 equal parts every 0.1 s. The ally's own casts pause like any stun.
+- **Slayer**: every second basic attack adds the spear as a separate magic hit after the basic attack.
+- **Tank**: the death explosion uses the Tank's Magic Power at death and also happens if it dies to Thunder or Ignite.
+
+Units not in the roster file are filled in with do-nothing placeholders (`completeRoster`).

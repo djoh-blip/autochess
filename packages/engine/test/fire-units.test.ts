@@ -57,15 +57,17 @@ const lost = (r: CombatResult, t: number, id: number) => {
   return e.maxHp - e.hp;
 };
 
-describe('Fire roster content', () => {
-  it('validates and fills the other 55 pairings with placeholders', () => {
+describe('Roster content', () => {
+  it('has all 5 classes for Fire, Electric, Wind and Ice and fills the other 40 pairings with placeholders', () => {
     expect(validateRoster(content, withIgnite)).toEqual([]);
-    expect(content.units.map((u) => u.cls).sort()).toEqual([...CLASSES].sort());
+    for (const el of ['Fire', 'Electric', 'Wind', 'Ice'] as const)
+      expect(content.units.filter((u) => u.element === el).map((u) => u.cls).sort()).toEqual([...CLASSES].sort());
+    expect(content.units.length).toBe(20);
     const full = completeRoster(content);
     expect(full.units.length).toBe(60);
     expect(validateRoster(full, withIgnite)).toEqual([]);
-    expect(full.units.find((u) => u.element === 'Fire' && u.cls === 'Tank')!.placeholder).toBeUndefined();
-    expect(full.units.find((u) => u.element === 'Ice' && u.cls === 'Tank')!.placeholder).toBe(true);
+    expect(full.units.find((u) => u.element === 'Ice' && u.cls === 'Tank')!.placeholder).toBeUndefined();
+    expect(full.units.find((u) => u.element === 'Water' && u.cls === 'Tank')!.placeholder).toBe(true);
   });
 });
 

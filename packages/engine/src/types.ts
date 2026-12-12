@@ -107,7 +107,32 @@ export type EffectDef =
       area?: AreaDef;
       /** While active, every basic attack applies Ignite. */
       igniteOnAttack?: boolean;
+      /** Extra percent modifiers per Unit Level, e.g. { attackSpeed: 0.02 } = +2% per level. */
+      levelPercent?: Partial<Record<StatName, number>>;
     };
+
+/**
+ * Unit-specific ability scripts for kits that the generic effects can't express. The engine implements each kit;
+ * its numbers live in `ability.params` (see KIT_PARAMS in validation.ts for the names each kit reads).
+ */
+export const KITS = [
+  'electricAssassin',
+  'electricBruiser',
+  'electricCaster',
+  'electricSlayer',
+  'electricTank',
+  'windAssassin',
+  'windBruiser',
+  'windCaster',
+  'windSlayer',
+  'windTank',
+  'iceAssassin',
+  'iceBruiser',
+  'iceCaster',
+  'iceSlayer',
+  'iceTank',
+] as const;
+export type KitId = (typeof KITS)[number];
 
 export interface AbilityDef {
   id: string;
@@ -138,6 +163,10 @@ export interface AbilityDef {
   passiveModifiers?: StatModifiers;
   /** Passive only: effects applied to the basic-attack target every N basic attacks. */
   onEveryNthAttack?: { n: number; effects: EffectDef[] };
+  /** Scripted kit: replaces `effects` (and, for passives, adds basic-attack behaviour). */
+  kit?: KitId;
+  /** Numbers read by the kit. Flat values are multiplied by the level multiplier where the design says so. */
+  params?: Record<string, number>;
 }
 
 export interface BasicAttackDef {

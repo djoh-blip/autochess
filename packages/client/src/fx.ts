@@ -27,6 +27,10 @@ const LIFE: Record<FxEvent['kind'], number> = {
   buff: 500,
   thunder: 600,
   death: 750,
+  bolt: 520,
+  strike: 650,
+  storm: 0, // uses the event's own duration
+  freeze: 0, // uses the event's own duration
 };
 const MAX_LIFE = 6000;
 const R = HEX * 0.7;
@@ -127,7 +131,7 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
   for (let i = start; i < end; i++) {
     const ev = res.fx[i];
     const age = t - ev.t;
-    if (ev.kind !== 'zone' && ev.kind !== 'castStart' && ev.kind !== 'status' && age > LIFE[ev.kind]) continue;
+    if (LIFE[ev.kind] > 0 && age > LIFE[ev.kind]) continue;
     switch (ev.kind) {
       case 'attack': {
         const a = posOf(ev.src);
@@ -141,7 +145,11 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
           const x = a.x + (b.x - a.x) * k;
           const y = a.y + (b.y - a.y) * k - Math.sin(k * Math.PI) * 10;
           const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
-          if (ev.dmg === 'magic' || info.get(ev.src)?.cls === 'Caster') {
+          const srcEl = info.get(ev.src)?.element;
+          if (srcEl === 'Electric' && info.get(ev.src)?.cls !== 'Caster') {
+            // A short crackling bolt instead of an arrow.
+            over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang)})"><path d="${zigzag(-16, 0, 6, 0, 3.5, ev.t)}" stroke="${col}" stroke-width="4" opacity="0.4" fill="none" filter="url(#glow)"/><path d="${zigzag(-16, 0, 6, 0, 3.5, ev.t)}" stroke="#fffbe0" stroke-width="1.5" fill="none"/></g>`;
+          } else if (ev.dmg === 'magic' || info.get(ev.src)?.cls === 'Caster') {
             over += `<circle cx="${f1(x)}" cy="${f1(y)}" r="9" fill="${col}" opacity="0.35" filter="url(#glow)"/><circle cx="${f1(x)}" cy="${f1(y)}" r="4.5" fill="${shade(col, 0.6)}"/>`;
           } else {
             over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang)})"><path d="M-16,0 H6" stroke="${col}" stroke-width="3" opacity="0.35" stroke-linecap="round" filter="url(#glow)"/><path d="M-14,0 H4" stroke="#f3e6c8" stroke-width="1.6" stroke-linecap="round"/><path d="M4,-3 L10,0 L4,3 Z" fill="#f3e6c8"/></g>`;
@@ -248,10 +256,18 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
         over += `<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(b.x)}" y2="${f1(b.y)}" stroke="${shade(col, 0.6)}" stroke-width="${f1(3 * (1 - k))}" stroke-linecap="round" opacity="${f1(1 - k)}"/>`;
         // Fading afterimage at the start point.
         over += `<circle cx="${f1(a.x)}" cy="${f1(a.y)}" r="${f1(R)}" fill="${col}" opacity="${f1(0.35 * (1 - k))}"/>`;
-        for (let j = 0; j < 4; j++) {
-          const kk = (j + 1) / 5;
-          over += `<g transform="translate(${f1(a.x + (b.x - a.x) * kk)},${f1(a.y + (b.y - a.y) * kk - k * 10)})" opacity="${f1(1 - k)}">${flame(5 + j, col, t / 60 + j)}</g>`;
-        }
+        const dEl = info.get(ev.src)?.element;
+        if (dEl === 'Electric') {
+          over += `<path d="${zigzag(a.x, a.y, b.x, b.y, 7, ev.t + Math.floor(age / 60))}" stroke="#fffbe0" stroke-width="${f1(2.2 * (1 - k) + 0.4)}" fill="none" opacity="${f1(1 - k)}"/>`;
+        } else
+          for (let j = 0; j < 4; j++) {
+            const kk = (j + 1) / 5;
+            const x = a.x + (b.x - a.x) * kk;
+            const y = a.y + (b.y - a.y) * kk;
+            if (dEl === 'Wind') over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(t / 2 + j * 90)})" opacity="${f1(1 - k)}">${swirlPath(4 + j, shade(col, 0.5))}</g>`;
+            else if (dEl === 'Ice') over += `<g transform="translate(${f1(x)},${f1(y - k * 6)}) rotate(${j * 35})" opacity="${f1(1 - k)}">${shard(3 + j * 0.6, 8 + j, '#e8f7ff')}</g>`;
+            else over += `<g transform="translate(${f1(x)},${f1(y - k * 10)})" opacity="${f1(1 - k)}">${flame(5 + j, col, t / 60 + j)}</g>`;
+          }
         break;
       }
       case 'knockback': {
@@ -330,6 +346,101 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
         if (ev.execute) over += `<path d="M${f1(p.x - R)},${f1(p.y - R)} L${f1(p.x + R)},${f1(p.y + R)} M${f1(p.x + R)},${f1(p.y - R)} L${f1(p.x - R)},${f1(p.y + R)}" stroke="#ff4a5a" stroke-width="${f1(5 * (1 - k))}" opacity="${f1(1 - k)}"/>`;
         break;
       }
+      case 'bolt': {
+        const a = posOf(ev.src);
+        const b = posOf(ev.tgt);
+        if (!a || !b) break;
+        const col = elColor(info.has(ev.src) && info.get(ev.src)!.element ? ev.src : ev.tgt);
+        const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+        if (ev.style === 'lightning') {
+          // An arc that flickers between the two units. A ricochet waits for the shot that started the chain.
+          const lag = chainDelay(res.fx, i, posOf);
+          const la = age - lag;
+          if (la < 0 || la > 320) break;
+          const k = la / 320;
+          const seed = ev.t + Math.floor(la / 50);
+          over += `<path d="${zigzag(a.x, a.y, b.x, b.y, 9, seed)}" stroke="#ffe95a" stroke-width="${f1(6 * (1 - k) + 1)}" fill="none" opacity="${f1(0.45 * (1 - k))}" filter="url(#glow)"/>`;
+          over += `<path d="${zigzag(a.x, a.y, b.x, b.y, 9, seed)}" stroke="#fffbe0" stroke-width="${f1(2 * (1 - k) + 0.6)}" fill="none" opacity="${f1(1 - k * 0.6)}"/>`;
+          break;
+        }
+        const dur = Math.min(LIFE.bolt, travelMs(a, b));
+        if (age > dur) break;
+        const k = age / dur;
+        const x = a.x + (b.x - a.x) * k;
+        const y = a.y + (b.y - a.y) * k;
+        if (ev.style === 'shuriken') {
+          over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(age * 1.6)})"><circle r="10" fill="${col}" opacity="0.25" filter="url(#glow)"/>${star(8, '#effff9')}</g>`;
+        } else if (ev.style === 'spear') {
+          over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang + 90)})"><path d="M0,-4 V18" stroke="${col}" stroke-width="6" opacity="0.35" filter="url(#glow)"/>${shard(5, 16, '#e8f7ff')}<path d="M0,6 V20" stroke="#9fd4ff" stroke-width="2"/></g>`;
+        } else {
+          const kk = ease(k);
+          over += `<g transform="translate(${f1(x)},${f1(y)}) rotate(${f1(ang)}) scale(${f1(0.8 + kk * 0.5)})" opacity="${f1(1 - kk * 0.6)}"><path d="M-8,-15 Q12,0 -8,15 Q2,0 -8,-15 Z" fill="${col}" opacity="0.55" filter="url(#glow)"/><path d="M-14,-9 Q0,-4 4,0 M-14,9 Q0,4 4,0" stroke="#effff9" stroke-width="1.4" fill="none" stroke-linecap="round"/></g>`;
+        }
+        break;
+      }
+      case 'strike': {
+        const c = hp(ev.center);
+        const k = age / LIFE.strike;
+        const el = info.get(ev.src)?.element;
+        const col = elColor(ev.src);
+        const tiles = areaHexes(ev.center, ev.radius);
+        for (const h of tiles) {
+          const p = hp(h);
+          under += `<polygon points="${hexPts(p, HEX - 4)}" fill="${col}" opacity="${f1(0.4 * (1 - k))}"/>`;
+          if (el === 'Ice') {
+            const rise = Math.min(1, age / 140);
+            for (let j = 0; j < 3; j++)
+              over += `<g transform="translate(${f1(p.x + (j - 1) * 9)},${f1(p.y + 8)}) rotate(${(j - 1) * 18})" opacity="${f1(1 - k)}">${shard(4 + (j % 2) * 1.5, (14 + (j % 2) * 6) * rise, '#e8f7ff', true)}</g>`;
+          }
+        }
+        if (el === 'Electric' && age < 380) {
+          // Bolts from the sky onto the area.
+          const kk = age / 380;
+          const pts = ev.radius === 0 ? [c] : [c, ...tiles.filter((_, i) => (i + ev.t / 10) % 3 === 0).map(hp)];
+          for (const p of pts) {
+            const d = zigzag(p.x + 8, p.y - 150, p.x, p.y, 10, ev.t + Math.floor(age / 60));
+            over += `<path d="${d}" stroke="#ffe95a" stroke-width="7" fill="none" opacity="${f1(0.4 * (1 - kk))}" filter="url(#glow)"/><path d="${d}" stroke="#ffffff" stroke-width="2" fill="none" opacity="${f1(1 - kk)}"/>`;
+          }
+        }
+        if (el === 'Wind') over += `<g transform="translate(${f1(c.x)},${f1(c.y)}) rotate(${f1(age)})" opacity="${f1(1 - k)}">${swirlPath(HEX * (0.6 + k * (ev.radius + 0.5)), '#effff9')}</g>`;
+        const rr = HEX * (0.5 + ease(k) * (ev.radius * 1.75 + 0.6));
+        over += `<circle cx="${f1(c.x)}" cy="${f1(c.y)}" r="${f1(rr)}" fill="none" stroke="${shade(col, 0.5)}" stroke-width="${f1(5 * (1 - k))}" opacity="${f1(1 - k)}"/>`;
+        break;
+      }
+      case 'storm': {
+        if (age > ev.ms + 400) break;
+        // A newer storm event from the same caster supersedes this one (refresh).
+        let newer = false;
+        for (let j = i + 1; j < end; j++) {
+          const o = res.fx[j];
+          if (o.kind === 'storm' && o.src === ev.src) newer = true;
+        }
+        if (newer) break;
+        const fade = age > ev.ms ? 1 - (age - ev.ms) / 400 : Math.min(1, age / 250);
+        const p0 = hexCenter({ col: 0, row: 0 });
+        const p1 = hexCenter({ col: 9, row: 9 });
+        const w = p1.x - p0.x + HEX * 3;
+        const h = p1.y - p0.y + HEX * 2;
+        under += `<rect x="${f1(p0.x - HEX * 1.5)}" y="${f1(p0.y - HEX)}" width="${f1(w)}" height="${f1(h)}" fill="#8fe0c6" opacity="${f1(0.07 * fade)}"/>`;
+        for (let j = 0; j < 16; j++) {
+          const lane = (j * 0.618) % 1;
+          const speed = 0.25 + ((j * 7) % 5) * 0.05;
+          const pos = ((t * speed) / w + j * 0.37) % 1;
+          const x = p0.x - HEX * 1.5 + pos * w;
+          const y = p0.y - HEX + lane * h + Math.sin(t / 300 + j) * 6;
+          over += `<path d="M${f1(x - 34)},${f1(y)} Q${f1(x - 14)},${f1(y - 7)} ${f1(x)},${f1(y)}" stroke="#effff9" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="${f1(0.55 * fade * Math.sin(pos * Math.PI))}"/>`;
+        }
+        break;
+      }
+      case 'freeze': {
+        if (age > ev.ms + 250) break;
+        const p = posOf(ev.tgt);
+        if (!p) break;
+        const fade = age > ev.ms ? 1 - (age - ev.ms) / 250 : Math.min(1, age / 120);
+        over += `<polygon points="${hexPts(p, R + 9)}" fill="#cfeeff" fill-opacity="${f1(0.38 * fade)}" stroke="#ffffff" stroke-width="2" stroke-opacity="${f1(0.85 * fade)}"/>`;
+        over += `<path d="M${f1(p.x - R * 0.7)},${f1(p.y - R * 0.9)} L${f1(p.x - R * 0.2)},${f1(p.y - R * 0.3)} M${f1(p.x + R * 0.4)},${f1(p.y + R * 0.2)} L${f1(p.x + R * 0.8)},${f1(p.y + R * 0.75)}" stroke="#ffffff" stroke-width="1.6" opacity="${f1(0.8 * fade)}"/>`;
+        break;
+      }
       case 'status':
         break; // drawn from the frame flags below
     }
@@ -374,10 +485,17 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
     if (e.buffed) {
       const fl = 0.5 + 0.2 * Math.sin(t / 80 + tok.id);
       under += `<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(R + 8)}" fill="${col}" opacity="${f1(fl * 0.45)}" filter="url(#glow)"/>`;
+      const bEl = info.get(tok.id)?.element;
       for (let j = 0; j < 5; j++) {
         const a = (j / 5) * Math.PI * 2 + t / 400;
-        under += `<g transform="translate(${f1(p.x + Math.cos(a) * (R + 2))},${f1(p.y + Math.sin(a) * (R + 2) * 0.8)})">${flame(5, col, t / 70 + j)}</g>`;
+        const x = p.x + Math.cos(a) * (R + 2);
+        const y = p.y + Math.sin(a) * (R + 2) * 0.8;
+        under += bEl === 'Fire' ? `<g transform="translate(${f1(x)},${f1(y)})">${flame(5, col, t / 70 + j)}</g>` : `<circle cx="${f1(x)}" cy="${f1(y)}" r="2.6" fill="${shade(col, 0.5)}"/>`;
       }
+    }
+    if (e.shredded) {
+      // Broken armour plate: Minor Thunder's shred.
+      over += `<g transform="translate(${f1(p.x + R + 1)},${f1(p.y - R * 0.6)})"><path d="M-4,-4 L4,-4 L4,1 Q4,4 0,5.5 Q-4,4 -4,1 Z" fill="#2a2410" stroke="#f2d43a" stroke-width="1"/><path d="M0.6,-4 L-0.8,-0.6 L1,0.4 L-0.4,5" stroke="#f2d43a" stroke-width="0.9" fill="none"/></g>`;
     }
     if (e.shield > 0) {
       over += `<circle cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(R + 5)}" fill="#fff0b8" fill-opacity="0.12" stroke="#ffe9a8" stroke-width="2" stroke-opacity="${f1(0.55 + 0.25 * Math.sin(t / 120))}"/>`;
@@ -404,6 +522,59 @@ export function combatFx(res: CombatResult, t: number, flip: boolean, st: Replay
     }
   }
   return { under, over: over + numbers };
+}
+
+/**
+ * Delay before a lightning bolt from one unit to another should show: if its source was just hit by a ranged
+ * attack (or by another bolt) at the same instant, wait for that to arrive first.
+ */
+function chainDelay(fx: FxEvent[], i: number, posOf: (id: number) => P | undefined): number {
+  const ev = fx[i] as Extract<FxEvent, { kind: 'bolt' }>;
+  for (let j = i - 1; j >= 0 && fx[j].t === ev.t; j--) {
+    const o = fx[j];
+    if (o.kind === 'attack' && o.ranged && o.tgt === ev.src) {
+      const a = posOf(o.src);
+      const b = posOf(o.tgt);
+      return a && b ? travelMs(a, b) : 0;
+    }
+    if (o.kind === 'bolt' && o.style === 'lightning' && o.tgt === ev.src) return chainDelay(fx, j, posOf) + 140;
+  }
+  return 0;
+}
+
+/** A jagged lightning path between two points; `seed` changes the jitter so it flickers over time. */
+function zigzag(x1: number, y1: number, x2: number, y2: number, amp: number, seed: number): string {
+  const n = 6;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  let d = `M${f1(x1)},${f1(y1)}`;
+  for (let i = 1; i < n; i++) {
+    const k = i / n;
+    const j = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+    const off = ((j - Math.floor(j)) * 2 - 1) * amp;
+    d += ` L${f1(x1 + dx * k + nx * off)},${f1(y1 + dy * k + ny * off)}`;
+  }
+  return `${d} L${f1(x2)},${f1(y2)}`;
+}
+
+/** A small spiral (wind) centred at 0,0 with radius r. */
+function swirlPath(r: number, stroke: string): string {
+  return `<path d="M${f1(r)},0 A${f1(r)},${f1(r)} 0 1 0 0,${f1(r)} A${f1(r * 0.66)},${f1(r * 0.66)} 0 1 0 ${f1(r * 0.33)},${f1(-r * 0.33)}" stroke="${stroke}" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="0.9"/>`;
+}
+
+/** An ice shard centred at 0,0 pointing up (or rising from its base with `fromBase`). */
+function shard(w: number, h: number, fill: string, fromBase = false): string {
+  const y0 = fromBase ? 0 : h / 2;
+  return `<path d="M0,${f1(y0 - h)} L${f1(w / 2)},${f1(y0 - h * 0.35)} L0,${f1(y0)} L${f1(-w / 2)},${f1(y0 - h * 0.35)} Z" fill="${fill}" stroke="#9fd4ff" stroke-width="0.8"/>`;
+}
+
+/** Four-pointed throwing star centred at 0,0. */
+function star(s: number, fill: string): string {
+  const q = s * 0.28;
+  return `<path d="M0,${-s} L${q},${-q} L${s},0 L${q},${q} L0,${s} L${-q},${q} L${-s},0 L${-q},${-q} Z" fill="${fill}" stroke="#3f8f78" stroke-width="0.8"/><circle r="${f1(s * 0.22)}" fill="#1d140b"/>`;
 }
 
 function areaHexes(center: Hex, radius: number): Hex[] {

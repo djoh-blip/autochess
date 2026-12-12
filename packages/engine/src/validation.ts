@@ -1,5 +1,24 @@
 import type { GameConfig } from './config.ts';
-import { CLASSES, ELEMENTS, pairingKey, type AbilityDef, type EffectDef, type PairingKey, type Roster, type UnitDef } from './types.ts';
+import { CLASSES, ELEMENTS, KITS, pairingKey, type AbilityDef, type EffectDef, type KitId, type PairingKey, type Roster, type UnitDef } from './types.ts';
+
+/** Parameter names each scripted kit reads from `ability.params`. */
+export const KIT_PARAMS: Record<KitId, string[]> = {
+  electricAssassin: ['reach', 'flat', 'apRatio', 'secondReach', 'secondPct'],
+  electricBruiser: ['radius', 'thunderRadius', 'flat', 'mpRatio'],
+  electricCaster: ['radius', 'shred', 'shredMs', 'flat', 'mpRatio', 'maxHpPct', 'thunderMaxHpPct'],
+  electricSlayer: ['bounceRange', 'pct', 'thunderPct', 'bouncePct'],
+  electricTank: ['radius', 'stunMs', 'flat', 'mpRatio', 'shieldPct', 'shieldCapPct', 'shieldMs', 'thunderShieldPct', 'shieldedArmor', 'shieldedMr'],
+  windAssassin: ['flat', 'apRatio', 'push'],
+  windBruiser: ['armorPen', 'maxStacks', 'reach', 'flat', 'flatPerStack', 'apRatio', 'apRatioPerStack'],
+  windCaster: ['durationMs', 'tickMs', 'flat', 'flatPerStack', 'mpRatio', 'moveSlow'],
+  windSlayer: ['threatRange', 'steps', 'stepMs', 'flat', 'apRatio'],
+  windTank: ['shieldPct', 'shieldMs', 'healPct', 'radius', 'flat', 'mpRatio'],
+  iceAssassin: ['reach', 'flat', 'apRatio', 'chilledBonus', 'stunMs'],
+  iceBruiser: ['reach', 'flat', 'apRatio', 'chillMs'],
+  iceCaster: ['reach', 'durationMs', 'healPct', 'healMpRatio', 'healTicks', 'flat', 'mpRatio', 'chillMs'],
+  iceSlayer: ['everyN', 'flat', 'maxHpPct', 'chillMs'],
+  iceTank: ['radius', 'flat', 'mpRatio', 'chillMs', 'deathFlat', 'deathMpRatio', 'farPct', 'deathChillMs'],
+};
 
 export interface ValidationIssue {
   path: string;
@@ -90,6 +109,12 @@ function validateAbility(a: AbilityDef, p: string, add: (p: string, m: string) =
     });
   }
   if (a.onEveryNthAttack && !(a.onEveryNthAttack.n >= 1)) add(p, 'onEveryNthAttack.n must be >= 1');
+  if (a.kit !== undefined) {
+    if (!(KITS as readonly string[]).includes(a.kit)) add(p, `unknown kit ${a.kit}`);
+    else
+      for (const name of KIT_PARAMS[a.kit])
+        if (!Number.isFinite(a.params?.[name])) add(`${p}.params`, `kit ${a.kit} needs a number for ${name}`);
+  }
 }
 
 /** Map of loaded units by pairing key. */
